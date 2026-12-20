@@ -1,0 +1,18 @@
+# Build output
+/build/
+/out/
+
+# Visual Studio
+/.vs/
+*.user
+*.suo
+*.vcxproj.user
+
+# vcpkg
+/vcpkg_installed/
+
+# Screensaver artifacts
+*.scr
+*.pdb
+*.ilk
+*.exe

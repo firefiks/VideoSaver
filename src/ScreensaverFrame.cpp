@@ -1,0 +1,157 @@
+#include "ScreensaverFrame.h"
+
+#include <wx/app.h>
+#include <wx/cursor.h>
+#include <wx/mediactrl.h>
+#include <wx/sizer.h>
+
+#include <algorithm>
+#include <random>
+#include <utility>
+#include <vector>
+
+#include "MediaScanner.h"
+#include "PhotoPanel.h"
+#include "SlideshowController.h"
+
+// Static MSW build: wxMediaCtrl backends live in their own object files and are
+// otherwise discarded by the linker. Force-link them (same as the official
+// mediaplayer sample).
+#if defined(__WXMSW__) && !defined(WXUSINGDLL)
+    #include <wx/link.h>
+    wxFORCE_LINK_MODULE(wxmediabackend_am)
+    wxFORCE_LINK_MODULE(wxmediabackend_qt)
+    wxFORCE_LINK_MODULE(wxmediabackend_wmp10)
+#endif
+
+namespace VideoSaver
+{
+
+namespace
+{
+    std::vector<ScreensaverFrame*>& FrameRegistry()
+    {
+        static std::vector<ScreensaverFrame*> frames;
+        return frames;
+    }
+}
+
+ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& config)
+    : wxFrame(nullptr, wxID_ANY, wxEmptyString,
+              screenRect.GetPosition(), screenRect.GetSize(),
+              wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP | wxBORDER_NONE)
+{
+    FrameRegistry().push_back(this);
+
+    SetBackgroundColour(*wxBLACK);
+    SetCursor(wxCursor(wxCURSOR_BLANK));
+
+    m_photoPanel = new PhotoPanel(this);
+
+    m_mediaCtrl = new wxMediaCtrl(this, wxID_ANY, wxEmptyString,
+                                  wxDefaultPosition, wxDefaultSize,
+                                  wxMEDIACTRLPLAYERCONTROLS_NONE);
+    m_mediaCtrl->Hide();
+
+    // If the media backend failed to initialize (no native handle), degrade to
+    // a photos-only slideshow instead of crashing later.
+    const bool mediaUsable = (m_mediaCtrl->GetHandle() != 0);
+
+    wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(m_photoPanel, 1, wxEXPAND);
+    if (mediaUsable)
+        sizer->Add(m_mediaCtrl, 1, wxEXPAND);
+    SetSizer(sizer);
+
+    // Build the playlist for this monitor (independent per-monitor playlist;
+    // config values are shared globally via the config file).
+    std::vector<MediaItem> items;
+    MediaScanner::Scan(config.mediaFolder, config.enableVideos, items);
+    if (config.shuffle && items.size() > 1)
+    {
+        std::random_device rd;
+        std::mt19937 g(rd());
+        std::shuffle(items.begin(), items.end(), g);
+    }
+
+    m_controller = std::make_unique<SlideshowController>(
+        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr);
+    m_controller->SetPhotoDelaySeconds(config.photoDelaySeconds);
+    m_controller->SetVideoLengthSeconds(config.videoLengthSeconds);
+    m_controller->SetTransitionType(config.transition);
+    m_controller->SetRandomVideoStart(config.randomVideoStart);
+    m_controller->SetLoopVideo(false); // advance on finish
+    m_controller->SetPlaylist(std::move(items));
+
+    BindExitEvents(this, this);
+    BindExitEvents(m_photoPanel, this);
+    if (mediaUsable)
+        BindExitEvents(m_mediaCtrl, this);
+
+    Show();
+    Raise();
+    SetFocus();
+
+    m_controller->Start();
+}
+
+ScreensaverFrame::~ScreensaverFrame()
+{
+    auto& frames = FrameRegistry();
+    frames.erase(std::remove(frames.begin(), frames.end(), this), frames.end());
+}
+
+void ScreensaverFrame::BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame)
+{
+    source->Bind(wxEVT_LEFT_DOWN,      &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_LEFT_UP,        &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_MIDDLE_DOWN,    &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_MIDDLE_UP,      &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_RIGHT_DOWN,     &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_RIGHT_UP,       &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_LEFT_DCLICK,    &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_MIDDLE_DCLICK,  &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_RIGHT_DCLICK,   &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_MOTION,         &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_MOUSEWHEEL,     &ScreensaverFrame::OnMouse, frame);
+    source->Bind(wxEVT_KEY_DOWN,       &ScreensaverFrame::OnKey,   frame);
+}
+
+void ScreensaverFrame::CloseAll()
+{
+    static bool closing = false;
+    if (closing)
+        return;
+    closing = true;
+
+    const std::vector<ScreensaverFrame*> frames = FrameRegistry(); // copy
+    for (ScreensaverFrame* f : frames)
+    {
+        if (f)
+            f->Close(true);
+    }
+
+    closing = false;
+
+    if (wxTheApp)
+        wxTheApp->ExitMainLoop();
+}
+
+void ScreensaverFrame::OnMouse(wxMouseEvent&)
+{
+    CloseAll();
+}
+
+void ScreensaverFrame::OnKey(wxKeyEvent&)
+{
+    CloseAll();
+}
+
+void ScreensaverFrame::OnClose(wxCloseEvent& event)
+{
+    if (m_controller)
+        m_controller->Stop();
+    event.Skip(); // default: destroy the window
+}
+
+} // namespace VideoSaver

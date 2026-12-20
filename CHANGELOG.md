@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **`/configure` (and other friendly spellings) launched the screensaver
+  instead of the settings dialog.** Any argument starting with `/c` or `-c`
+  (`/c`, `/c:<hwnd>`, `/configure`, `/config`, ...), plus `/settings`,
+  `configure`, and `config`, now opens the configuration dialog. The raw
+  command line is also written to `trace.txt` on startup.
 - **Reliability hardening**:
   - Config saves are now **atomic** (write `config.json.tmp`, then replace) with
     a direct-write fallback, so a crash mid-save cannot truncate the config.

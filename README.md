@@ -146,7 +146,7 @@ delay, **Fill** photo sizing, **Random** transitions (0.7 s), video audio on,
 | Argument    | Meaning                                        |
 |-------------|------------------------------------------------|
 | `/s`        | Run fullscreen on all monitors                 |
-| `/c`        | Open the configuration dialog                  |
+| `/c`        | Open the configuration dialog (`/configure` also works) |
 | `/p <hwnd>` | Preview into the given window (best-effort)    |
 | `/a <hwnd>` | Legacy password change → treated as configure  |
 | `/diag`     | Write `%APPDATA%\VideoSaver\diagnostics.txt`   |

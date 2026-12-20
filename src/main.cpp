@@ -66,11 +66,14 @@ Mode ParseMode(int argc, wxChar** argv, wxULongLong_t* previewHwnd)
         {
             mode = Mode::Diagnose;
         }
-        else if (arg == "/c" || arg.StartsWith("/c:") ||
-                 arg == "-c" || arg.StartsWith("-c:") ||
-                 arg == "/a" || arg.StartsWith("/a:"))
+        else if (arg.StartsWith("/c") || arg.StartsWith("-c") ||
+                 arg == "/settings" || arg == "-settings" ||
+                 arg == "configure" || arg == "config" ||
+                 arg.StartsWith("/a") || arg.StartsWith("-a"))
         {
-            // "/c" is configure; legacy "/a" (password) also opens config.
+            // "/c", "/c:<hwnd>" (Windows), and friendly spellings such as
+            // "/configure", "/config", "/settings" all open the configuration
+            // dialog. Legacy "/a" (password) is also treated as configure.
             mode = Mode::Configure;
         }
         else if (arg == "/p" || arg == "-p")
@@ -449,6 +452,14 @@ bool VideoSaverApp::InitImpl()
     const Mode mode = ParseMode(argc, argv, &previewHwnd);
 
     ConfigManager::TraceReset("VideoSaver start");
+    wxString cmdLine;
+    for (int i = 0; i < argc; ++i)
+    {
+        cmdLine += " [";
+        cmdLine += wxString(argv[i]);
+        cmdLine += "]";
+    }
+    ConfigManager::Trace("Args:" + cmdLine);
     ConfigManager::Trace(wxString::Format("Init mode=%d", static_cast<int>(mode)));
 
     Config cfg;

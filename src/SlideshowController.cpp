@@ -177,6 +177,14 @@ void SlideshowController::ShowCurrent()
 
 void SlideshowController::ShowPhoto()
 {
+    // Leaving a video: stop the media control. When the video length cap
+    // fires the control would otherwise keep playing (audio) while hidden.
+    if (m_mediaCtrl &&
+        (m_state == State::VideoLoading || m_state == State::VideoPlaying))
+    {
+        try { m_mediaCtrl->Stop(); } catch (...) { }
+    }
+
     bool shown = true;
     if (m_photoPanel)
     {
@@ -219,6 +227,12 @@ void SlideshowController::ShowVideo()
 
     if (m_mediaCtrl)
     {
+        // Stop a previously playing video before loading the next one.
+        if (m_state == State::VideoLoading || m_state == State::VideoPlaying)
+        {
+            try { m_mediaCtrl->Stop(); } catch (...) { }
+        }
+
         m_mediaCtrl->Show();
         LayoutParent();
 
@@ -234,7 +248,8 @@ void SlideshowController::ShowVideo()
             loaded = false;
         }
 
-        ConfigManager::Trace(wxString("ShowVideo Load=") + (loaded ? "ok" : "FAILED"));
+        ConfigManager::Trace(wxString("ShowVideo Load=") + (loaded ? "ok" : "FAILED") +
+                             " path=" + m_items[m_index].path);
 
         if (!loaded)
         {
@@ -242,16 +257,18 @@ void SlideshowController::ShowVideo()
             m_state = State::PendingSkip;
             StartTimer(kSkipDelayMs);
         }
-        else
+        else if (m_state == State::VideoLoading)
         {
             // Some backends accept Load() but never deliver wxEVT_MEDIA_LOADED
-            // (e.g. unsupported codecs); don't hang on them.
+            // (e.g. unsupported codecs); don't hang on them. (If LOADED fired
+            // synchronously during Load() we're already VideoPlaying.)
             StartTimer(kVideoLoadTimeoutMs);
         }
     }
     else
     {
         // No media control available (photo-only preview): skip videos.
+        ConfigManager::Trace("ShowVideo skipped: no media control");
         m_state = State::PendingSkip;
         StartTimer(kSkipDelayMs);
     }
@@ -360,7 +377,10 @@ void SlideshowController::OnTimerTick()
     {
     case State::PhotoDelay:  Advance();         break; // photo shown long enough
     case State::Transition:  OnTransitionTick(); break; // animation frame
-    case State::VideoLoading: Advance();        break; // video load watchdog fired
+    case State::VideoLoading:
+        ConfigManager::Trace("Video load watchdog fired; skipping");
+        Advance();
+        break; // video load watchdog fired
     case State::VideoPlaying: Advance();        break; // length cap reached
     case State::PendingSkip: Advance();         break; // skip failed media
     case State::Stopped:                        break;
@@ -369,32 +389,55 @@ void SlideshowController::OnTimerTick()
 
 void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 {
-    ConfigManager::Trace("OnMediaLoaded");
+    ConfigManager::Trace(wxString("OnMediaLoaded state=") +
+                         StateName(static_cast<int>(m_state)));
+
+    if (m_state != State::VideoLoading)
+    {
+        // Late/duplicate event from a previous video: don't disturb the
+        // current item (e.g. stop the photo timer or start playback).
+        ConfigManager::Trace("OnMediaLoaded ignored (not VideoLoading)");
+        return;
+    }
+
     StopTimer(); // cancel the video load watchdog
 
-    if (m_mediaCtrl)
+    if (!m_mediaCtrl)
+        return;
+
+    try
     {
-        try
+        const wxFileOffset len = m_mediaCtrl->Length();
+        ConfigManager::Trace(wxString::Format("Video loaded durationMs=%ld randomStart=%s",
+                                              static_cast<long>(len),
+                                              wxString(m_randomVideoStart ? "true" : "false")));
+
+        if (m_randomVideoStart && len > 1)
         {
-            if (m_randomVideoStart)
-            {
-                const wxFileOffset len = m_mediaCtrl->Length();
-                if (len > 1)
-                {
-                    m_mediaCtrl->Seek(static_cast<wxFileOffset>(
-                        RandomUInt64() % static_cast<std::uint64_t>(len)));
-                }
-            }
-            m_mediaCtrl->Play();
+            const wxFileOffset target = static_cast<wxFileOffset>(
+                RandomUInt64() % static_cast<std::uint64_t>(len));
+            const wxFileOffset pos = m_mediaCtrl->Seek(target);
+            ConfigManager::Trace(wxString::Format("Video seek targetMs=%ld resultMs=%ld",
+                                                  static_cast<long>(target),
+                                                  static_cast<long>(pos)));
         }
-        catch (...)
+
+        const bool playing = m_mediaCtrl->Play();
+        ConfigManager::Trace(wxString("Video Play=") + (playing ? "ok" : "FAILED"));
+        if (!playing)
         {
-            ConfigManager::Trace("OnMediaLoaded exception; skipping");
-            // Backend misbehaved; skip to the next item instead of hanging.
             m_state = State::PendingSkip;
             StartTimer(kSkipDelayMs);
             return;
         }
+    }
+    catch (...)
+    {
+        ConfigManager::Trace("OnMediaLoaded exception; skipping");
+        // Backend misbehaved; skip to the next item instead of hanging.
+        m_state = State::PendingSkip;
+        StartTimer(kSkipDelayMs);
+        return;
     }
 
     m_state = State::VideoPlaying;
@@ -404,9 +447,18 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 
 void SlideshowController::OnMediaFinished(wxMediaEvent&)
 {
-    ConfigManager::Trace("OnMediaFinished");
+    ConfigManager::Trace(wxString("OnMediaFinished state=") +
+                         StateName(static_cast<int>(m_state)));
     if (m_items.empty())
         return;
+
+    if (m_state != State::VideoPlaying)
+    {
+        // Some backends emit a stop/finished event while opening a file or
+        // right after we moved on; only a real end of playback should advance.
+        ConfigManager::Trace("OnMediaFinished ignored (not VideoPlaying)");
+        return;
+    }
 
     if (m_loopVideo && m_items[m_index].type == MediaType::Video && m_mediaCtrl)
     {

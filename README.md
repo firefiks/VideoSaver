@@ -189,8 +189,9 @@ VideoSaver/
 - **`/p` preview** embeds a real child window via `wxNativeContainerWindow` +
   `wxNativeWindow` inside the HWND supplied by Screen Saver Settings. It is
   still best-effort and shows photos only.
-- **Video playback** relies on the Windows DirectShow / Windows Media Player
-  backends. Codec support therefore follows what those backends (and installed
+- **Video playback** uses `wxMediaCtrl` with the Windows Media Player (WMP10
+  ActiveX) backend, falling back to the DirectShow backend if WMP10 is not
+  available. Codec support therefore follows what those backends (and installed
   codecs) can decode.
 - Config files are plain JSON; invalid/missing values fall back to defaults.
 

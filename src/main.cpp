@@ -264,12 +264,13 @@ public:
             std::mt19937 g(rd());
             std::shuffle(items.begin(), items.end(), g);
         }
+        const unsigned long itemCount = static_cast<unsigned long>(items.size());
         m_controller->SetPlaylist(std::move(items));
 
         Layout();
         ConfigManager::Trace(wxString::Format("PreviewWindow init client=%dx%d items=%lu",
                                               GetClientSize().x, GetClientSize().y,
-                                              static_cast<unsigned long>(items.size())));
+                                              itemCount));
 
         m_controller->Start();
         return true;

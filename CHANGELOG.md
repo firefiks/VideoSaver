@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Videos were skipped instantly instead of playing.** `wxMediaCtrl`'s
+  default backend selection could pick the legacy DirectShow/ActiveMovie
+  control, which on current Windows often fails to deliver
+  `wxEVT_MEDIA_LOADED` or emits spurious stop/finish events. Video mode now
+  explicitly creates `wxMediaCtrl` with the WMP10 ActiveX backend
+  (`wxMEDIABACKEND_WMP10`) and falls back to DirectShow only if WMP10 cannot be
+  created; the chosen backend is logged in `trace.txt`. The controller also
+  ignores late/duplicate load and finish events outside the matching playback
+  state, checks the `Play()` result (skipping a video that refuses to play),
+  and stops the media control when leaving a video (the length cap previously
+  left videos playing audio in the background).
 - **Screensaver vanished ~2 ms after the first photo (looked like a crash).**
   Showing/raising a fullscreen window under the cursor generates a synthetic
   `wxEVT_MOTION`; the input handler exited on *any* motion event. Motion is now

@@ -168,6 +168,7 @@ void SlideshowController::Stop()
 {
     StopTimer();
     m_state = State::Stopped;
+    m_transitionToSource = wxImage();
     ConfigManager::Trace("Controller::Stop");
     if (m_mediaCtrl)
     {
@@ -212,11 +213,18 @@ void SlideshowController::ShowPhoto()
     {
         try { m_mediaCtrl->Stop(); } catch (...) { }
     }
+    // Hide it before laying out the photo panel, so the panel gets the full
+    // frame size (otherwise both share the vertical sizer for a moment).
+    if (m_mediaCtrl)
+        m_mediaCtrl->Hide();
 
     bool shown = true;
     if (m_photoPanel)
     {
         m_photoPanel->Show();
+        // Lay the panel out first so the image is scaled to its real size, not
+        // the stale size it had while hidden (which would look stretched).
+        LayoutParent();
         shown = m_photoPanel->SetImage(m_items[m_index].path);
     }
 
@@ -351,13 +359,16 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
     m_activeTransition = type;
     m_transitionTargetIndex = targetIndex;
     m_transitionElapsedMs = 0;
+    m_transitionClock.Start();
 
     m_transitionFrom = m_photoPanel->GetBitmap();
-    m_transitionTo = m_photoPanel->MakeScaledBitmap(m_items[targetIndex].path);
+    m_transitionToSource = m_photoPanel->LoadImage(m_items[targetIndex].path);
+    m_transitionTo = m_photoPanel->MakeScaledBitmap(m_transitionToSource);
 
     if (!m_transitionFrom.IsOk() || !m_transitionTo.IsOk())
     {
         ConfigManager::Trace("BeginTransition missing bitmap; instant switch");
+        m_transitionToSource = wxImage();
         // Could not prepare either bitmap; fall back to an instant switch.
         m_index = targetIndex;
         ShowCurrent();
@@ -373,8 +384,11 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
 
 void SlideshowController::OnTransitionTick()
 {
-    m_transitionElapsedMs += kTransitionTickMs;
-    const double t = static_cast<double>(m_transitionElapsedMs) /
+    // Drive progress from the monotonic clock rather than accumulating fixed
+    // ticks, so a delayed timer frame can't make the animation drift or skip.
+    const long elapsed = m_transitionClock.Time();
+    m_transitionElapsedMs = static_cast<int>(elapsed);
+    const double t = static_cast<double>(elapsed) /
                      static_cast<double>(m_transitionDurationMs);
 
     if (t >= 1.0)
@@ -382,13 +396,21 @@ void SlideshowController::OnTransitionTick()
         ConfigManager::Trace("Transition done");
         m_index = m_transitionTargetIndex;
         if (m_photoPanel)
-            m_photoPanel->SetBitmap(m_transitionTo);
+        {
+            // Re-scale the retained target source at the current size: exact
+            // and avoids a stale-size bitmap from the transition start.
+            if (m_transitionToSource.IsOk())
+                m_photoPanel->SetImage(std::move(m_transitionToSource));
+            else
+                m_photoPanel->SetBitmap(m_transitionTo);
+        }
+        m_transitionToSource = wxImage();
         EnterPhotoShowing();
     }
     else
     {
         // Log only a few progress lines, not every 25 ms animation frame.
-        if ((m_transitionElapsedMs / kTransitionTickMs) % 10 == 0)
+        if ((elapsed / kTransitionTickMs) % 10 == 0)
         {
             ConfigManager::Trace(wxString::Format("Transition tick permille=%d",
                                                   static_cast<int>(t * 1000.0)));

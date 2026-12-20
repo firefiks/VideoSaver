@@ -3,6 +3,8 @@
 
 #include <wx/bitmap.h>
 #include <wx/event.h>
+#include <wx/image.h>
+#include <wx/stopwatch.h>
 
 #include <vector>
 
@@ -105,9 +107,11 @@ private:
     // Transition state.
     wxBitmap m_transitionFrom;
     wxBitmap m_transitionTo;
+    wxImage  m_transitionToSource; // decoded target, reused for the final draw
     size_t   m_transitionTargetIndex = 0;
     int      m_transitionElapsedMs = 0;
     TransitionType m_activeTransition = TransitionType::None;
+    wxStopWatch m_transitionClock; // monotonic, so a late tick doesn't drift
 };
 
 } // namespace VideoSaver

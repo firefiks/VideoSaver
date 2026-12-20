@@ -43,6 +43,10 @@ private:
     void OnKey(wxKeyEvent& event);
     void OnClose(wxCloseEvent& event);
     void OnTimer(wxTimerEvent& event);
+    void OnSize(wxSizeEvent& event);
+
+    // Start the slideshow once the frame/panel have a real non-zero size.
+    void StartPlayback();
 
     // Bind all "exit the screensaver" input events on a source to `frame`.
     static void BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame);
@@ -51,6 +55,9 @@ private:
     wxMediaCtrl* m_mediaCtrl;
     wxTimer      m_timer;       // must outlive m_controller and be a window-owned timer
     std::unique_ptr<SlideshowController> m_controller;
+
+    bool m_started = false;     // slideshow has begun (StartPlayback ran)
+    int  m_startAttempts = 0;   // bounds the size-wait retry loop
 
     // Mouse-exit filtering: showing a window under the cursor can generate a
     // synthetic motion event, so motion is ignored for a short grace period

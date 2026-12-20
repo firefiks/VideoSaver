@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **First photo (and photos shown right after a video) could scale against a
+  stale/zero panel size and look stretched.** The panel is now laid out before
+  an image is loaded, and `PhotoPanel` keeps the decoded source image so a size
+  change re-scales it instead of leaving a wrongly-sized bitmap on screen.
+- **Playback could start before the fullscreen window had its real size.** The
+  slideshow now starts on the next event-loop pass once the frame and panel have
+  a non-zero size (with a bounded fallback), instead of inside the constructor.
+- **Transition progress could drift when a timer frame was delayed.** The
+  crossfade/slide now reads a monotonic clock instead of accumulating fixed
+  ticks.
 - **`/configure` (and other friendly spellings) launched the screensaver
   instead of the settings dialog.** Any argument starting with `/c` or `-c`
   (`/c`, `/c:<hwnd>`, `/configure`, `/config`, ...), plus `/settings`,
@@ -116,6 +126,10 @@
   freeze the slideshow.
 
 ### Changed
+- **Build identity is now recorded.** Every run writes the version, git commit,
+  build time, executable path, size and last-modified time to `trace.txt` and
+  `diagnostics.txt`, and the Windows binary carries a `VERSIONINFO` resource
+  (version 1.1.1), so it is always obvious which `.scr` Windows actually ran.
 - Defaults: scan the user's **Pictures + Videos** folders **recursively**,
   5 s photo delay, **Random** transitions (0.7 s), video audio on, **Fill**
   photo sizing, **random** video start position, and a **random starting

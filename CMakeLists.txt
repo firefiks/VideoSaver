@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VideoSaver VERSION 1.1.0 LANGUAGES CXX)
+project(VideoSaver VERSION 1.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,8 +31,26 @@ set(CMAKE_EXECUTABLE_SUFFIX ".scr")
 # turns on wxUSE_MEDIACTRL and produces the wx::media target.
 find_package(wxWidgets CONFIG REQUIRED)
 
+# Embed build identity (version, git commit, build time) so trace.txt and
+# diagnostics.txt can always identify which .scr actually ran.
+set(VIDEOSAVER_GIT_COMMIT "unknown")
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE VIDEOSAVER_GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+    RESULT_VARIABLE VIDEOSAVER_GIT_RESULT
+)
+if(NOT VIDEOSAVER_GIT_RESULT EQUAL 0)
+    set(VIDEOSAVER_GIT_COMMIT "unknown")
+endif()
+
+string(TIMESTAMP VIDEOSAVER_BUILD_DATE "%Y-%m-%d %H:%M:%S" UTC)
+
 add_executable(VideoSaver WIN32
     src/main.cpp
+    src/BuildInfo.cpp
     src/Config.cpp
     src/MediaScanner.cpp
     src/PhotoPanel.cpp
@@ -40,6 +58,11 @@ add_executable(VideoSaver WIN32
     src/ScreensaverFrame.cpp
     src/SetupDialog.cpp
 )
+
+# Windows VERSIONINFO resource so Explorer/Properties shows the version.
+if(WIN32)
+    target_sources(VideoSaver PRIVATE src/VideoSaver.rc)
+endif()
 
 target_include_directories(VideoSaver PRIVATE src)
 
@@ -49,6 +72,9 @@ target_compile_definitions(VideoSaver PRIVATE
     NOMINMAX
     UNICODE
     _UNICODE
+    VIDEOSAVER_VERSION="${PROJECT_VERSION}"
+    VIDEOSAVER_GIT_COMMIT="${VIDEOSAVER_GIT_COMMIT}"
+    VIDEOSAVER_BUILD_DATE="${VIDEOSAVER_BUILD_DATE}"
 )
 
 # Single target_link_libraries with the keyword signature.

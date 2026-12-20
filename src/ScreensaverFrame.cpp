@@ -5,6 +5,7 @@
 #include <wx/log.h>
 #include <wx/mediactrl.h>
 #include <wx/sizer.h>
+#include <wx/weakref.h>
 
 #include <algorithm>
 #include <random>
@@ -144,6 +145,7 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     // The frame (a window) owns the timer; its wxEVT_TIMER is delivered here
     // and forwarded to the controller.
     Bind(wxEVT_TIMER, &ScreensaverFrame::OnTimer, this);
+    Bind(wxEVT_SIZE, &ScreensaverFrame::OnSize, this);
 
     BindExitEvents(this, this);
     BindExitEvents(m_photoPanel, this);
@@ -164,11 +166,27 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     ConfigManager::Trace(wxString::Format("ScreensaverFrame layout client=%dx%d",
                                           GetClientSize().x, GetClientSize().y));
 
-    m_controller->Start();
-
     // Register only once construction succeeded, so a failed constructor can
     // never leave a dangling pointer for CloseAll() to walk into.
     FrameRegistry().push_back(this);
+
+    // Start playback on the next event-loop pass, after pending size events
+    // have been delivered and the panel has its real client size. StartPlayback
+    // re-checks the size and waits if it is not available yet.
+    if (wxTheApp)
+    {
+        wxWeakRef<ScreensaverFrame> ref(this);
+        wxTheApp->CallAfter([ref]() mutable
+        {
+            if (ref)
+                ref->StartPlayback();
+        });
+    }
+    else
+    {
+        StartPlayback();
+    }
+
     ConfigManager::Trace("ScreensaverFrame ctor done");
 }
 
@@ -189,6 +207,68 @@ void ScreensaverFrame::OnTimer(wxTimerEvent&)
     {
         ConfigManager::Trace("ScreensaverFrame OnTimer exception");
     }
+}
+
+void ScreensaverFrame::OnSize(wxSizeEvent& event)
+{
+    event.Skip();
+    if (m_started)
+        return;
+
+    // Defer so we don't re-enter the size handler via StartPlayback()'s Layout().
+    if (wxTheApp)
+    {
+        wxWeakRef<ScreensaverFrame> ref(this);
+        wxTheApp->CallAfter([ref]() mutable
+        {
+            if (ref)
+                ref->StartPlayback();
+        });
+    }
+    else
+    {
+        StartPlayback();
+    }
+}
+
+void ScreensaverFrame::StartPlayback()
+{
+    if (m_started || !m_controller)
+        return;
+
+    const wxSize frameSize = GetClientSize();
+    const wxSize panelSize = m_photoPanel ? m_photoPanel->GetClientSize() : wxSize();
+    const bool sized = frameSize.x > 0 && frameSize.y > 0 &&
+                       panelSize.x > 0 && panelSize.y > 0;
+
+    if (!sized)
+    {
+        // The window exists but is not laid out yet. Retry once the pending
+        // size event arrives (or on the next loop pass), with a bounded cap so
+        // a pathological environment can't loop forever.
+        if (++m_startAttempts <= 20)
+        {
+            Layout();
+            if (wxTheApp)
+            {
+                wxWeakRef<ScreensaverFrame> ref(this);
+                wxTheApp->CallAfter([ref]() mutable
+                {
+                    if (ref)
+                        ref->StartPlayback();
+                });
+            }
+            return;
+        }
+        // Give up waiting and start anyway; PhotoPanel falls back to the parent
+        // size, so the first image still shows instead of staying black.
+    }
+
+    m_started = true;
+    ConfigManager::Trace(wxString::Format(
+        "StartPlayback panel=%dx%d frame=%dx%d attempts=%d",
+        panelSize.x, panelSize.y, frameSize.x, frameSize.y, m_startAttempts));
+    m_controller->Start();
 }
 
 void ScreensaverFrame::BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame)

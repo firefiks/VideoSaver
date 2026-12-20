@@ -25,13 +25,20 @@ public:
     void SetSizing(PhotoSizing sizing);
 
     // Load, scale, and show an image instantly. Returns false on decode
-    // failure (panel then shows black).
+    // failure (panel then shows black). The source image is retained so a
+    // later size change can re-scale it instead of leaving a wrongly-scaled
+    // bitmap on screen.
     bool SetImage(const wxString& path);
+    bool SetImage(wxImage image);
 
-    // Show a pre-scaled bitmap instantly (no file access).
+    // Show a pre-scaled bitmap instantly (no file access, no retained source).
     void SetBitmap(const wxBitmap& bmp);
 
-    // Prepare a scaled bitmap for the current client size (empty on error).
+    // Decode an image file (empty on error). Logging is suppressed.
+    wxImage LoadImage(const wxString& path) const;
+
+    // Prepare a bitmap scaled for the current client size (empty on error).
+    wxBitmap MakeScaledBitmap(const wxImage& img) const;
     wxBitmap MakeScaledBitmap(const wxString& path) const;
 
     // Start/update an animated transition between two bitmaps (t in [0, 1]).
@@ -55,12 +62,17 @@ private:
                                 const wxSize& panelSize);
     static wxImage BlendImages(const wxImage& a, const wxImage& b, double t);
 
+    // Size the image is scaled for. If the panel has no size yet (e.g. it was
+    // just shown from a hidden state), fall back to the parent's client size.
+    wxSize TargetSize() const;
     void ResetFadeState();
 
     PhotoSizing m_sizing = PhotoSizing::Fill;
 
-    wxBitmap m_bitmap;    // current (scaled) image
+    wxImage  m_sourceImage; // decoded source, retained for re-scaling on resize
+    wxBitmap m_bitmap;      // current (scaled) image
     bool     m_hasImage = false;
+    wxSize   m_lastSize;    // last size m_bitmap was scaled for
 
     // Active transition state (valid while m_transitioning is true).
     bool           m_transitioning = false;

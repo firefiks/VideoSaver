@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace VideoSaver
 {
@@ -59,7 +60,18 @@ PhotoPanel::PhotoPanel(wxWindow* parent)
 
 void PhotoPanel::SetSizing(PhotoSizing sizing)
 {
+    if (m_sizing == sizing)
+        return;
     m_sizing = sizing;
+
+    // Re-scale the already-decoded source so the new mode takes effect
+    // immediately, even if no new image is loaded afterwards.
+    if (m_sourceImage.IsOk())
+    {
+        m_bitmap = ScaleForPanel(m_sourceImage, TargetSize(), m_sizing);
+        m_hasImage = m_bitmap.IsOk();
+        Refresh();
+    }
 }
 
 void PhotoPanel::ResetFadeState()
@@ -217,21 +229,32 @@ wxImage PhotoPanel::BlendImages(const wxImage& a, const wxImage& b, double t)
     }
 }
 
+wxSize PhotoPanel::TargetSize() const
+{
+    wxSize size = GetClientSize();
+    if ((size.x <= 0 || size.y <= 0) && GetParent())
+        size = GetParent()->GetClientSize();
+    return size;
+}
+
 bool PhotoPanel::SetImage(const wxString& path)
+{
+    return SetImage(LoadImage(path));
+}
+
+bool PhotoPanel::SetImage(wxImage image)
 {
     try
     {
-        // Corrupt images may make wxWidgets image handlers log errors; never let
-        // those turn into a user-visible dialog.
-        wxLogNull suppressLogs;
-        wxImage img(path);
-        if (!img.IsOk())
+        if (!image.IsOk())
         {
             Clear();
             return false;
         }
 
-        m_bitmap = ScaleForPanel(img, GetClientSize(), m_sizing);
+        m_sourceImage = std::move(image);
+        m_lastSize = TargetSize();
+        m_bitmap = ScaleForPanel(m_sourceImage, m_lastSize, m_sizing);
         m_hasImage = m_bitmap.IsOk();
         m_transitioning = false;
         ResetFadeState();
@@ -247,24 +270,38 @@ bool PhotoPanel::SetImage(const wxString& path)
 
 void PhotoPanel::SetBitmap(const wxBitmap& bmp)
 {
+    m_sourceImage = wxImage();
     m_bitmap = bmp;
     m_hasImage = bmp.IsOk();
+    m_lastSize = TargetSize();
     m_transitioning = false;
     ResetFadeState();
     Refresh();
 }
 
-wxBitmap PhotoPanel::MakeScaledBitmap(const wxString& path) const
+wxImage PhotoPanel::LoadImage(const wxString& path) const
 {
     try
     {
+        // Corrupt images may make wxWidgets image handlers log errors; never let
+        // those turn into a user-visible dialog.
         wxLogNull suppressLogs;
-        return ScaleForPanel(wxImage(path), GetClientSize(), m_sizing);
+        return wxImage(path);
     }
     catch (...)
     {
-        return wxBitmap();
+        return wxImage();
     }
+}
+
+wxBitmap PhotoPanel::MakeScaledBitmap(const wxImage& img) const
+{
+    return ScaleForPanel(img, TargetSize(), m_sizing);
+}
+
+wxBitmap PhotoPanel::MakeScaledBitmap(const wxString& path) const
+{
+    return MakeScaledBitmap(LoadImage(path));
 }
 
 void PhotoPanel::SetTransition(const wxBitmap& from, const wxBitmap& to,
@@ -284,7 +321,7 @@ void PhotoPanel::SetTransition(const wxBitmap& from, const wxBitmap& to,
             // opaque source images and drop any cached blended frame.
             if (t <= 0.0 || !m_fadeFromSmall.IsOk() || !m_fadeToSmall.IsOk())
             {
-                const wxSize panelSize = GetClientSize();
+                const wxSize panelSize = TargetSize();
                 m_fadeSize = FitSmallSize(panelSize, kFadeMaxSide);
                 if (m_fadeSize.x > 0 && m_fadeSize.y > 0)
                 {
@@ -324,8 +361,10 @@ void PhotoPanel::SetTransition(const wxBitmap& from, const wxBitmap& to,
 
 void PhotoPanel::Clear()
 {
+    m_sourceImage = wxImage();
     m_hasImage = false;
     m_bitmap = wxBitmap();
+    m_lastSize = wxSize();
     m_transitioning = false;
     ResetFadeState();
     Refresh();
@@ -333,10 +372,27 @@ void PhotoPanel::Clear()
 
 void PhotoPanel::OnSize(wxSizeEvent& event)
 {
-    // A transition in flight is tied to the previous size; drop it.
-    if (m_transitioning)
-        m_transitioning = false;
-    ResetFadeState();
+    const wxSize size = GetClientSize();
+    if (size != m_lastSize)
+    {
+        m_lastSize = size;
+
+        // A transition in flight is tied to the previous size; drop it.
+        if (m_transitioning)
+        {
+            m_transitioning = false;
+            ResetFadeState();
+        }
+
+        // Re-scale the retained source to the new size instead of leaving a
+        // bitmap that no longer matches the panel (which would look stretched).
+        if (m_sourceImage.IsOk() && size.x > 0 && size.y > 0)
+        {
+            m_bitmap = ScaleForPanel(m_sourceImage, size, m_sizing);
+            m_hasImage = m_bitmap.IsOk();
+            Refresh();
+        }
+    }
     event.Skip();
 }
 

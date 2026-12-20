@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "BuildInfo.h"
 #include "Config.h"
 #include "MediaScanner.h"
 #include "PhotoPanel.h"
@@ -131,6 +132,7 @@ wxString BuildDiagnostics(const Config& cfg)
     wxString out;
     out += "VideoSaver diagnostics\n";
     out += "Generated: " + wxDateTime::Now().FormatISOCombined(' ') + "\n";
+    out += "Build: " + BuildInfo::Identity() + "\n";
     out += "wxWidgets: ";
     out += wxVERSION_STRING;
     out += "\n";
@@ -451,7 +453,7 @@ bool VideoSaverApp::InitImpl()
     wxULongLong_t previewHwnd = 0;
     const Mode mode = ParseMode(argc, argv, &previewHwnd);
 
-    ConfigManager::TraceReset("VideoSaver start");
+    ConfigManager::TraceReset("VideoSaver start " + BuildInfo::Identity());
     wxString cmdLine;
     for (int i = 0; i < argc; ++i)
     {

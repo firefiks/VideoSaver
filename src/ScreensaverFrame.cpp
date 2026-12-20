@@ -92,6 +92,11 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     Raise();
     SetFocus();
 
+    // Ensure the sizer lays out the children (giving the photo panel its real
+    // size) before the first image loads — otherwise the first photo is scaled
+    // to a 0x0 area and appears black.
+    Layout();
+
     m_controller->Start();
 }
 

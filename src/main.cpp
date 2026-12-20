@@ -10,6 +10,7 @@
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/image.h>
+#include <wx/mediactrl.h>
 #include <wx/sizer.h>
 #include <wx/stdpaths.h>
 #include <wx/timer.h>
@@ -221,13 +222,14 @@ wxString BuildDiagnostics(const Config& cfg)
 // Settings dialog. Instead of reparenting a top-level frame with SetParent,
 // the Settings HWND is wrapped as a wxNativeContainerWindow, a real child
 // HWND is created inside it, and that child is wrapped in a wxNativeWindow
-// which hosts the PhotoPanel. Shows photos only (videos are skipped).
+// which hosts the same PhotoPanel/wxMediaCtrl slideshow as the fullscreen mode.
 class PreviewWindow : public wxNativeWindow
 {
 public:
     PreviewWindow()
         : wxNativeWindow(),
           m_photoPanel(nullptr),
+          m_mediaCtrl(nullptr),
           m_timer(this)
     {
     }
@@ -246,18 +248,42 @@ public:
         SetBackgroundColour(*wxBLACK);
 
         m_photoPanel = new PhotoPanel(this);
+
+        wxString backend;
+        m_mediaCtrl = CreateMediaCtrl(this, backend);
+        const bool videoUsable = (m_mediaCtrl != nullptr);
+        if (videoUsable)
+            m_mediaCtrl->Hide();
+
         wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
         sizer->Add(m_photoPanel, 1, wxEXPAND);
+        if (videoUsable)
+            sizer->Add(m_mediaCtrl, 1, wxEXPAND);
         SetSizer(sizer);
 
-        m_controller = std::make_unique<SlideshowController>(m_photoPanel, nullptr, &m_timer);
+        m_controller = std::make_unique<SlideshowController>(
+            m_photoPanel, videoUsable ? m_mediaCtrl : nullptr, &m_timer);
         m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
+        m_controller->SetVideoLengthSeconds(cfg.videoLengthSeconds);
         m_controller->SetTransitionType(cfg.transition);
+        m_controller->SetRandomVideoStart(cfg.randomVideoStart);
+        m_controller->SetLoopVideo(false);
 
         Bind(wxEVT_TIMER, &PreviewWindow::OnTimer, this);
 
         std::vector<MediaItem> items;
-        MediaScanner::Scan(cfg.mediaFolders, false /* photos only */, items);
+        MediaScanner::Scan(cfg.mediaFolders, videoUsable && cfg.enableVideos, items);
+
+        unsigned long photos = 0;
+        unsigned long videos = 0;
+        for (const MediaItem& item : items)
+        {
+            if (item.type == MediaType::Photo)
+                ++photos;
+            else
+                ++videos;
+        }
+
         if (cfg.shuffle && items.size() > 1)
         {
             std::random_device rd;
@@ -267,10 +293,13 @@ public:
         const unsigned long itemCount = static_cast<unsigned long>(items.size());
         m_controller->SetPlaylist(std::move(items));
 
+        const wxString backendLabel = videoUsable ? backend : wxString("none");
         Layout();
-        ConfigManager::Trace(wxString::Format("PreviewWindow init client=%dx%d items=%lu",
-                                              GetClientSize().x, GetClientSize().y,
-                                              itemCount));
+        ConfigManager::Trace(wxString::Format(
+            "PreviewWindow init client=%dx%d videoUsable=%s backend=%s photos=%lu videos=%lu items=%lu",
+            GetClientSize().x, GetClientSize().y,
+            videoUsable ? "yes" : "no", backendLabel,
+            photos, videos, itemCount));
 
         m_controller->Start();
         return true;
@@ -283,8 +312,9 @@ private:
             m_controller->OnTimerTick();
     }
 
-    PhotoPanel* m_photoPanel;
-    wxTimer     m_timer;
+    PhotoPanel*  m_photoPanel;
+    wxMediaCtrl* m_mediaCtrl;
+    wxTimer      m_timer;
     std::unique_ptr<SlideshowController> m_controller;
 };
 
@@ -500,6 +530,23 @@ bool VideoSaverApp::InitImpl()
     {
         items.clear();
     }
+
+    unsigned long photoCount = 0;
+    unsigned long videoCount = 0;
+    for (const MediaItem& item : items)
+    {
+        if (item.type == MediaType::Photo)
+            ++photoCount;
+        else
+            ++videoCount;
+    }
+
+    ConfigManager::Trace(wxString::Format(
+        "Media scan total=%lu photos=%lu videos=%lu enableVideos=%s",
+        static_cast<unsigned long>(items.size()),
+        static_cast<unsigned long>(photoCount),
+        static_cast<unsigned long>(videoCount),
+        wxString(cfg.enableVideos ? "true" : "false")));
 
     if (items.empty())
     {

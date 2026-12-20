@@ -34,48 +34,48 @@ namespace
         static std::vector<ScreensaverFrame*> frames;
         return frames;
     }
+}
 
 #ifdef __WXMSW__
-    // On Windows, wxMediaCtrl's default backend selection can pick the legacy
-    // DirectShow/ActiveMovie control, which on current Windows often doesn't
-    // deliver wxEVT_MEDIA_LOADED (or fires spurious stop events). Prefer the
-    // WMP10 ActiveX backend and only fall back to DirectShow if WMP10 can't be
-    // created at all (e.g. Windows without Media Player Legacy).
-    wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
+// On Windows, wxMediaCtrl's default backend selection can pick the legacy
+// DirectShow/ActiveMovie control, which on current Windows often doesn't
+// deliver wxEVT_MEDIA_LOADED (or fires spurious stop events). Prefer the
+// WMP10 ActiveX backend and only fall back to DirectShow if WMP10 can't be
+// created at all (e.g. Windows without Media Player Legacy).
+wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
+{
+    const wxString backends[] = { wxMEDIABACKEND_WMP10,
+                                  wxMEDIABACKEND_DIRECTSHOW };
+    for (const wxString& backend : backends)
     {
-        const wxString backends[] = { wxMEDIABACKEND_WMP10,
-                                      wxMEDIABACKEND_DIRECTSHOW };
-        for (const wxString& backend : backends)
+        wxMediaCtrl* ctrl = new wxMediaCtrl();
+        if (ctrl->Create(parent, wxID_ANY, wxEmptyString,
+                         wxDefaultPosition, wxDefaultSize,
+                         wxMEDIACTRLPLAYERCONTROLS_NONE, backend))
         {
-            wxMediaCtrl* ctrl = new wxMediaCtrl();
-            if (ctrl->Create(parent, wxID_ANY, wxEmptyString,
-                             wxDefaultPosition, wxDefaultSize,
-                             wxMEDIACTRLPLAYERCONTROLS_NONE, backend))
-            {
-                backendName = backend;
-                return ctrl;
-            }
-            ConfigManager::Trace("MediaCtrl creation failed for backend " + backend);
-            delete ctrl;
+            backendName = backend;
+            return ctrl;
         }
+        ConfigManager::Trace("MediaCtrl creation failed for backend " + backend);
+        delete ctrl;
+    }
+    return nullptr;
+}
+#else
+wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
+{
+    wxMediaCtrl* ctrl = new wxMediaCtrl(parent, wxID_ANY, wxEmptyString,
+                                        wxDefaultPosition, wxDefaultSize,
+                                        wxMEDIACTRLPLAYERCONTROLS_NONE);
+    if (ctrl->GetHandle() == 0)
+    {
+        delete ctrl;
         return nullptr;
     }
-#else
-    wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
-    {
-        wxMediaCtrl* ctrl = new wxMediaCtrl(parent, wxID_ANY, wxEmptyString,
-                                            wxDefaultPosition, wxDefaultSize,
-                                            wxMEDIACTRLPLAYERCONTROLS_NONE);
-        if (ctrl->GetHandle() == 0)
-        {
-            delete ctrl;
-            return nullptr;
-        }
-        backendName = "default";
-        return ctrl;
-    }
-#endif
+    backendName = "default";
+    return ctrl;
 }
+#endif
 
 ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& config,
                                    std::vector<MediaItem> items)

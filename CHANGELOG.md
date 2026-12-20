@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **Videos never appeared in the Screen Saver Settings preview.** `/p` scanned
+  photos only and never created a media control. The preview now hosts the same
+  `PhotoPanel` + `wxMediaCtrl` slideshow as `/s` (videos, transitions, video
+  length cap, random start), still best-effort. Startup trace also records the
+  scanned photo/video counts and the preview's media backend.
 - **Videos were skipped instantly instead of playing.** `wxMediaCtrl`'s
   default backend selection could pick the legacy DirectShow/ActiveMovie
   control, which on current Windows often fails to deliver

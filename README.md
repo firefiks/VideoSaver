@@ -187,8 +187,9 @@ VideoSaver/
 - **`wxMediaCtrl` fills the monitor by stretching**; true cover-crop is not
   cleanly supported by the control. Video is stretched to fit the display.
 - **`/p` preview** embeds a real child window via `wxNativeContainerWindow` +
-  `wxNativeWindow` inside the HWND supplied by Screen Saver Settings. It is
-  still best-effort and shows photos only.
+  `wxNativeWindow` inside the HWND supplied by Screen Saver Settings. It hosts
+  the same photo + video slideshow as fullscreen mode; preview remains
+  best-effort (if its media control cannot be created it falls back to photos).
 - **Video playback** uses `wxMediaCtrl` with the Windows Media Player (WMP10
   ActiveX) backend, falling back to the DirectShow backend if WMP10 is not
   available. Codec support therefore follows what those backends (and installed

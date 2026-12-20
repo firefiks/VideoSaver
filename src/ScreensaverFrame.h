@@ -21,6 +21,11 @@ namespace VideoSaver
 class PhotoPanel;
 class SlideshowController;
 
+// Create a wxMediaCtrl for the best available video backend on this platform.
+// Returns nullptr if no backend could be created. On success `backendName`
+// receives the backend name used (logged in trace.txt).
+wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName);
+
 // One borderless, always-on-top, fullscreen window for a single display.
 // Exits the whole screensaver on any mouse movement, click, or key press.
 class ScreensaverFrame : public wxFrame

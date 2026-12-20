@@ -44,7 +44,10 @@ private:
     void OnSize(wxSizeEvent& event);
 
     static wxBitmap ScaleCover(const wxImage& img, const wxSize& size);
-    static wxImage MakeFadeImage(const wxBitmap& bmp);
+    static wxImage ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize);
+    static wxImage BlendImages(const wxImage& a, const wxImage& b, double t);
+
+    void ResetFadeState();
 
     wxBitmap m_bitmap;    // current (cover-scaled) image
     bool     m_hasImage = false;
@@ -56,9 +59,15 @@ private:
     wxBitmap       m_transitionTo;
     double         m_transitionT = 0.0;
 
-    // Downscaled copy of m_transitionTo used to build the alpha-blended fade
-    // overlay (cheaper than full-resolution per-frame compositing).
-    wxImage        m_fadeToSmall;
+    // Crossfade is rendered from downscaled, opaque source images that are
+    // blended in software into a single opaque frame. This deliberately avoids
+    // per-pixel alpha bitmaps / wxGraphicsContext layers, which are fragile in
+    // the Windows GDI+ backend.
+    wxSize   m_fadeSize;
+    wxImage  m_fadeFromSmall;
+    wxImage  m_fadeToSmall;
+    wxBitmap m_fadeFrame;
+    double   m_fadeFrameT = -1.0;
 };
 
 } // namespace VideoSaver

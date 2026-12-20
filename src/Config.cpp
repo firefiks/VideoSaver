@@ -1,11 +1,13 @@
 #include "Config.h"
 
 #include <wx/buffer.h>
+#include <wx/datetime.h>
 #include <wx/dir.h>
 #include <wx/file.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
+#include <wx/time.h>
 #include <wx/utils.h>
 
 #include <vector>
@@ -274,6 +276,38 @@ bool WriteStringToFile(const wxString& path, const wxString& content)
     return file.Write(utf8.data(), len) == len;
 }
 
+wxString TraceStamp()
+{
+    const wxDateTime now = wxDateTime::Now();
+    const int ms = static_cast<int>(wxGetLocalTimeMillis().GetValue() % 1000);
+    return wxString::Format("[%s.%03d] ", now.Format("%H:%M:%S"), ms);
+}
+
+void WriteTraceLine(const wxString& line, bool reset)
+{
+    try
+    {
+        const wxString dir = ConfigManager::ConfigDir();
+        if (!wxDirExists(dir) && !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL))
+            return;
+
+        const wxString path = dir + wxFILE_SEP_PATH + "trace.txt";
+        wxFile file(path, reset ? wxFile::write : wxFile::write_append);
+        if (!file.IsOpened())
+            return;
+
+        wxString full = reset ? line : TraceStamp() + line;
+        full += "\n";
+        const wxScopedCharBuffer utf8 = full.utf8_str();
+        const size_t len = utf8.length();
+        file.Write(utf8.data(), len);
+    }
+    catch (...)
+    {
+        // Tracing must never disturb the screensaver.
+    }
+}
+
 } // namespace
 
 wxString ConfigManager::ConfigDir()
@@ -400,6 +434,16 @@ bool ConfigManager::IsUsable(const Config& cfg)
             return true;
     }
     return false;
+}
+
+void ConfigManager::Trace(const wxString& message)
+{
+    WriteTraceLine(message, false);
+}
+
+void ConfigManager::TraceReset(const wxString& header)
+{
+    WriteTraceLine(TraceStamp() + header, true);
 }
 
 } // namespace VideoSaver

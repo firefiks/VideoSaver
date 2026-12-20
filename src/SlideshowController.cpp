@@ -29,6 +29,20 @@ namespace
         }();
         return gen();
     }
+
+    wxString StateName(int state)
+    {
+        switch (state)
+        {
+        case 0: return "Stopped";
+        case 1: return "PhotoDelay";
+        case 2: return "Transition";
+        case 3: return "VideoLoading";
+        case 4: return "VideoPlaying";
+        case 5: return "PendingSkip";
+        default: return "?";
+        }
+    }
 }
 
 SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl,
@@ -37,6 +51,11 @@ SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* me
       m_mediaCtrl(mediaCtrl),
       m_timer(timer)
 {
+    ConfigManager::Trace(wxString("Controller ctor photoPanel=") +
+                         (photoPanel ? "yes" : "no") + " mediaCtrl=" +
+                         (mediaCtrl ? "yes" : "no") + " timer=" +
+                         (timer ? "yes" : "no"));
+
     if (m_mediaCtrl)
     {
         m_mediaCtrl->Bind(wxEVT_MEDIA_LOADED, &SlideshowController::OnMediaLoaded, this);
@@ -48,6 +67,8 @@ void SlideshowController::SetPlaylist(std::vector<MediaItem> items)
 {
     m_items = std::move(items);
     m_index = 0;
+    ConfigManager::Trace(wxString::Format("SetPlaylist items=%lu",
+                                          static_cast<unsigned long>(m_items.size())));
 }
 
 void SlideshowController::SetPhotoDelaySeconds(int seconds)
@@ -77,8 +98,17 @@ void SlideshowController::SetLoopVideo(bool loop)
 
 void SlideshowController::StartTimer(int milliseconds, bool oneShot)
 {
-    if (m_timer)
-        m_timer->Start(milliseconds, oneShot);
+    if (!m_timer)
+    {
+        ConfigManager::Trace("StartTimer: no timer available");
+        return;
+    }
+
+    const bool ok = m_timer->Start(milliseconds, oneShot);
+    if (!ok)
+    {
+        ConfigManager::Trace(wxString::Format("StartTimer(%d) FAILED", milliseconds));
+    }
 }
 
 void SlideshowController::StopTimer()
@@ -90,13 +120,19 @@ void SlideshowController::StopTimer()
 void SlideshowController::Start()
 {
     if (m_items.empty())
+    {
+        ConfigManager::Trace("Controller::Start EMPTY playlist");
         return;
+    }
 
     // Start at a random item so it doesn't always open with the same file.
     m_index = (m_items.size() > 1)
         ? static_cast<size_t>(RandomUInt64() % m_items.size())
         : 0;
 
+    ConfigManager::Trace(wxString::Format("Controller::Start items=%lu randomIndex=%lu",
+                                          static_cast<unsigned long>(m_items.size()),
+                                          static_cast<unsigned long>(m_index)));
     ShowCurrent();
 }
 
@@ -104,6 +140,7 @@ void SlideshowController::Stop()
 {
     StopTimer();
     m_state = State::Stopped;
+    ConfigManager::Trace("Controller::Stop");
     if (m_mediaCtrl)
     {
         try { m_mediaCtrl->Stop(); } catch (...) { }
@@ -126,6 +163,12 @@ void SlideshowController::ShowCurrent()
         return;
     }
 
+    ConfigManager::Trace("ShowCurrent idx=" +
+                         wxString::Format("%lu", static_cast<unsigned long>(m_index)) +
+                         " type=" +
+                         (m_items[m_index].type == MediaType::Photo ? "photo" : "video") +
+                         " path=" + m_items[m_index].path);
+
     if (m_items[m_index].type == MediaType::Photo)
         ShowPhoto();
     else
@@ -140,6 +183,8 @@ void SlideshowController::ShowPhoto()
         m_photoPanel->Show();
         shown = m_photoPanel->SetImage(m_items[m_index].path);
     }
+
+    ConfigManager::Trace(wxString("ShowPhoto SetImage=") + (shown ? "ok" : "FAILED"));
 
     if (!shown)
     {
@@ -161,7 +206,10 @@ void SlideshowController::EnterPhotoShowing()
     LayoutParent();
 
     m_state = State::PhotoDelay;
-    StartTimer(m_photoDelaySeconds * 1000);
+    const int delayMs = m_photoDelaySeconds * 1000;
+    ConfigManager::Trace(wxString::Format("EnterPhotoShowing state=%s delayMs=%d",
+                                          StateName(static_cast<int>(m_state)), delayMs));
+    StartTimer(delayMs);
 }
 
 void SlideshowController::ShowVideo()
@@ -185,6 +233,8 @@ void SlideshowController::ShowVideo()
         {
             loaded = false;
         }
+
+        ConfigManager::Trace(wxString("ShowVideo Load=") + (loaded ? "ok" : "FAILED"));
 
         if (!loaded)
         {
@@ -225,6 +275,11 @@ void SlideshowController::Advance()
         type = (RandomUInt64() & 1) ? TransitionType::Slide : TransitionType::Fade;
     }
 
+    ConfigManager::Trace(wxString::Format("Advance from=%lu next=%lu type=%d",
+                                          static_cast<unsigned long>(m_index),
+                                          static_cast<unsigned long>(nextIndex),
+                                          static_cast<int>(type)));
+
     if (fromPhoto && toPhoto && type != TransitionType::None &&
         nextIndex != m_index && m_photoPanel)
     {
@@ -239,6 +294,8 @@ void SlideshowController::Advance()
 
 void SlideshowController::BeginTransition(size_t targetIndex, TransitionType type)
 {
+    ConfigManager::Trace("BeginTransition start");
+
     m_activeTransition = type;
     m_transitionTargetIndex = targetIndex;
     m_transitionElapsedMs = 0;
@@ -248,6 +305,7 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
 
     if (!m_transitionFrom.IsOk() || !m_transitionTo.IsOk())
     {
+        ConfigManager::Trace("BeginTransition missing bitmap; instant switch");
         // Could not prepare either bitmap; fall back to an instant switch.
         m_index = targetIndex;
         ShowCurrent();
@@ -255,7 +313,9 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
     }
 
     m_state = State::Transition;
+    ConfigManager::Trace("BeginTransition calling SetTransition t=0");
     m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, type, 0.0);
+    ConfigManager::Trace("BeginTransition timer start");
     StartTimer(kTransitionTickMs);
 }
 
@@ -266,6 +326,7 @@ void SlideshowController::OnTransitionTick()
 
     if (t >= 1.0)
     {
+        ConfigManager::Trace("Transition done");
         m_index = m_transitionTargetIndex;
         if (m_photoPanel)
             m_photoPanel->SetBitmap(m_transitionTo);
@@ -273,6 +334,8 @@ void SlideshowController::OnTransitionTick()
     }
     else
     {
+        ConfigManager::Trace(wxString::Format("Transition tick permille=%d",
+                                              static_cast<int>(t * 1000.0)));
         if (m_photoPanel)
             m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, m_activeTransition, t);
         StartTimer(kTransitionTickMs);
@@ -306,6 +369,7 @@ void SlideshowController::OnTimerTick()
 
 void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 {
+    ConfigManager::Trace("OnMediaLoaded");
     StopTimer(); // cancel the video load watchdog
 
     if (m_mediaCtrl)
@@ -325,6 +389,7 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
         }
         catch (...)
         {
+            ConfigManager::Trace("OnMediaLoaded exception; skipping");
             // Backend misbehaved; skip to the next item instead of hanging.
             m_state = State::PendingSkip;
             StartTimer(kSkipDelayMs);
@@ -339,6 +404,7 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 
 void SlideshowController::OnMediaFinished(wxMediaEvent&)
 {
+    ConfigManager::Trace("OnMediaFinished");
     if (m_items.empty())
         return;
 

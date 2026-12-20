@@ -52,6 +52,11 @@ public:
 
     // True if at least one configured media folder exists.
     static bool IsUsable(const Config& cfg);
+
+    // Diagnostics trace written to %APPDATA%\VideoSaver\trace.txt. Never
+    // throws; failures to write are silently ignored.
+    static void Trace(const wxString& message);
+    static void TraceReset(const wxString& header);
 };
 
 } // namespace VideoSaver

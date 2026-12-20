@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- **Crash on the first transition (first photo loads, then app dies).** The
+  previous crossfade built a per-frame alpha-channel `wxBitmap` and drew it
+  with `wxGraphicsContext::DrawBitmap`; that path is unstable in the Windows
+  GDI+ backend. Crossfades now blend two downscaled opaque `wxImage`s in
+  software and draw the result as a plain opaque bitmap (the same kind of draw
+  that renders the first photo). `SetTransition`/`OnPaint` are also guarded
+  and log any exception to `trace.txt`.
 - **Slideshow froze forever on the first image (black or fixed picture).**
   `SlideshowController` owned a `wxTimer` and bound `wxEVT_TIMER` on the timer
   object itself. wxWidgets delivers timer events to the timer's *owner*, so the
@@ -10,9 +17,9 @@
   the fullscreen window (and by the preview frame), which binds `wxEVT_TIMER`
   and forwards ticks to the controller.
 - **Fade transition did nothing on Windows.** `wxGraphicsContext::BeginLayer()`
-  is an empty `// TODO` stub in wxWidgets' GDI+ backend. Crossfades now draw an
-  alpha-channel copy of the destination bitmap over the source (built from a
-  ≤1280 px overlay so each animation frame stays cheap).
+  is an empty `// TODO` stub in wxWidgets' GDI+ backend. Crossfades are now
+  software-blended from downscaled (≤1280 px) opaque source images so each
+  animation frame stays cheap and avoids alpha bitmaps entirely.
 - **Empty playlist / unreadable media hung on a black screen.** `/s` shows a
   message when no supported media is found instead of hanging; unreadable
   photos are skipped quickly; videos that accept `Load()` but never deliver
@@ -34,6 +41,11 @@
   `wx/dirctrl.h`.
 
 ### Added
+- **Startup trace** — every run writes `%APPDATA%\VideoSaver\trace.txt`
+  (truncated on launch) with settings, playlist size, each state change
+  (`ShowPhoto`, timer start, `Advance`, transition ticks, video load), paint
+  exceptions, and fatal exceptions. The last line before a crash pinpoints the
+  failing step.
 - **`/diag` mode** — `VideoSaver.scr /diag` writes
   `%APPDATA%\VideoSaver\diagnostics.txt` with the effective settings, each
   configured folder (exists? photo/video counts), playlist totals, and the

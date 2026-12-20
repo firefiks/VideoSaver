@@ -135,6 +135,15 @@ every configured folder (whether it exists and how many photos/videos were found
 in it), playlist totals, and the first 50 media files. Paste that file when
 reporting a problem.
 
+Every launch also writes a step-by-step trace to
+`%APPDATA%\VideoSaver\trace.txt` (overwritten on each start). If the screensaver
+crashes or freezes, the last lines of that file show how far it got. You can
+also inspect it from a second PowerShell window while `/s` is running:
+
+```powershell
+Get-Content "$env:APPDATA\VideoSaver\trace.txt" -Tail 30
+```
+
 ## Multi-monitor
 
 Each display gets its own borderless `wxFrame` with an **independent playlist**

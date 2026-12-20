@@ -47,6 +47,11 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
 {
     FrameRegistry().push_back(this);
 
+    ConfigManager::Trace(wxString::Format(
+        "ScreensaverFrame ctor rect=(%d,%d %dx%d) items=%lu",
+        screenRect.x, screenRect.y, screenRect.width, screenRect.height,
+        static_cast<unsigned long>(items.size())));
+
     SetBackgroundColour(*wxBLACK);
     SetCursor(wxCursor(wxCURSOR_BLANK));
 
@@ -60,6 +65,8 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     // If the media backend failed to initialize (no native handle), degrade to
     // a photos-only slideshow instead of crashing later.
     const bool mediaUsable = (m_mediaCtrl->GetHandle() != 0);
+    ConfigManager::Trace(wxString("ScreensaverFrame mediaUsable=") +
+                         (mediaUsable ? "yes" : "no"));
 
     wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(m_photoPanel, 1, wxEXPAND);
@@ -102,8 +109,11 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     // size) before the first image loads — otherwise the first photo is scaled
     // to a 0x0 area and appears black.
     Layout();
+    ConfigManager::Trace(wxString::Format("ScreensaverFrame layout client=%dx%d",
+                                          GetClientSize().x, GetClientSize().y));
 
     m_controller->Start();
+    ConfigManager::Trace("ScreensaverFrame ctor done");
 }
 
 ScreensaverFrame::~ScreensaverFrame()
@@ -156,16 +166,19 @@ void ScreensaverFrame::CloseAll()
 
 void ScreensaverFrame::OnMouse(wxMouseEvent&)
 {
+    ConfigManager::Trace("Exit on mouse");
     CloseAll();
 }
 
 void ScreensaverFrame::OnKey(wxKeyEvent&)
 {
+    ConfigManager::Trace("Exit on key");
     CloseAll();
 }
 
 void ScreensaverFrame::OnClose(wxCloseEvent& event)
 {
+    ConfigManager::Trace("ScreensaverFrame OnClose");
     if (m_controller)
         m_controller->Stop();
     event.Skip(); // default: destroy the window

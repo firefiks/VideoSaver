@@ -297,10 +297,21 @@ private:
     void OnInitCmdLine(wxCmdLineParser& parser) override;
     bool OnCmdLineParsed(wxCmdLineParser& parser) override;
 
-    // Never show the user a fault dialog: terminate the screensaver quietly.
-    bool OnExceptionInMainLoop() override { return false; }
-    void OnUnhandledException() override { }
-    void OnFatalException() override { }
+    // Never show the user a fault dialog: log to trace.txt and terminate the
+    // screensaver quietly.
+    bool OnExceptionInMainLoop() override
+    {
+        ConfigManager::Trace("OnExceptionInMainLoop");
+        return false;
+    }
+    void OnUnhandledException() override
+    {
+        ConfigManager::Trace("OnUnhandledException");
+    }
+    void OnFatalException() override
+    {
+        ConfigManager::Trace("FATAL exception (OnFatalException)");
+    }
 };
 
 bool VideoSaverApp::OnInit()
@@ -315,6 +326,7 @@ bool VideoSaverApp::OnInit()
     }
     catch (...)
     {
+        ConfigManager::Trace("OnInit exception");
         return false;
     }
 }
@@ -348,8 +360,21 @@ bool VideoSaverApp::InitImpl()
     wxULongLong_t previewHwnd = 0;
     const Mode mode = ParseMode(argc, argv, &previewHwnd);
 
+    ConfigManager::TraceReset("VideoSaver start");
+    ConfigManager::Trace(wxString::Format("Init mode=%d", static_cast<int>(mode)));
+
     Config cfg;
     ConfigManager::Load(cfg);
+    ConfigManager::Trace(wxString::Format(
+        "Config usable=%s folders=%lu delay=%d videos=%s videoLen=%d transition=%d shuffle=%s randomStart=%s",
+        wxString(ConfigManager::IsUsable(cfg) ? "yes" : "no"),
+        static_cast<unsigned long>(cfg.mediaFolders.size()),
+        cfg.photoDelaySeconds,
+        wxString(cfg.enableVideos ? "true" : "false"),
+        cfg.videoLengthSeconds,
+        static_cast<int>(cfg.transition),
+        wxString(cfg.shuffle ? "true" : "false"),
+        wxString(cfg.randomVideoStart ? "true" : "false")));
 
     // /diag -> write a diagnostics report and exit.
     if (mode == Mode::Diagnose)
@@ -402,6 +427,7 @@ bool VideoSaverApp::InitImpl()
             }
             catch (...)
             {
+                ConfigManager::Trace("PreviewFrame creation exception");
                 return false;
             }
         }
@@ -431,6 +457,7 @@ bool VideoSaverApp::InitImpl()
 
     if (items.empty())
     {
+        ConfigManager::Trace("No supported media found; showing message");
         wxString msg = "No supported photos or videos were found in:\n\n";
         for (const wxString& folder : cfg.mediaFolders)
             msg += "  " + folder + "\n";
@@ -453,9 +480,11 @@ bool VideoSaverApp::InitImpl()
         catch (...)
         {
             // A display failed to initialize; continue with the others.
+            ConfigManager::Trace(wxString::Format("Display %u frame creation exception", i));
         }
     }
 
+    ConfigManager::Trace(wxString("Init done anyShown=") + (anyShown ? "yes" : "no"));
     return anyShown;
 }
 

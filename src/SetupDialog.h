@@ -5,7 +5,7 @@
 
 #include "Config.h"
 
-class wxDirPickerCtrl;
+class wxListBox;
 class wxSpinCtrl;
 class wxCheckBox;
 class wxChoice;
@@ -14,8 +14,8 @@ namespace VideoSaver
 {
 
 // Original hand-written configuration dialog (no wxFormBuilder / generated
-// code): media folder picker, per-photo delay, video length cap, transition
-// style, shuffle, video toggle, and random video start, with Save / Cancel.
+// code): media folder list (Add/Remove), per-photo delay, video length cap,
+// transition style, shuffle, video toggle, and random video start.
 class SetupDialog : public wxDialog
 {
 public:
@@ -27,14 +27,16 @@ public:
 private:
     void OnSave(wxCommandEvent& event);
     void OnCancel(wxCommandEvent& event);
+    void OnAddFolder(wxCommandEvent& event);
+    void OnRemoveFolder(wxCommandEvent& event);
 
-    wxDirPickerCtrl* m_dirPicker;
-    wxSpinCtrl*      m_delaySpin;
-    wxSpinCtrl*      m_videoLenSpin;
-    wxChoice*        m_transitionChoice;
-    wxCheckBox*      m_shuffleCheck;
-    wxCheckBox*      m_videosCheck;
-    wxCheckBox*      m_randomStartCheck;
+    wxListBox*   m_folderList;
+    wxSpinCtrl*  m_delaySpin;
+    wxSpinCtrl*  m_videoLenSpin;
+    wxChoice*    m_transitionChoice;
+    wxCheckBox*  m_shuffleCheck;
+    wxCheckBox*  m_videosCheck;
+    wxCheckBox*  m_randomStartCheck;
 
     Config m_config;
 };

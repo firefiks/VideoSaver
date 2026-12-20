@@ -5,7 +5,8 @@
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/dir.h>
-#include <wx/filepicker.h>
+#include <wx/dirdlg.h>
+#include <wx/listbox.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
@@ -20,11 +21,21 @@ SetupDialog::SetupDialog(wxWindow* parent, const Config& cfg)
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
       m_config(cfg)
 {
-    auto* folderLabel = new wxStaticText(this, wxID_ANY, "Media folder:");
-    m_dirPicker = new wxDirPickerCtrl(this, wxID_ANY, cfg.mediaFolder,
-                                      "Choose a folder containing photos and videos",
-                                      wxDefaultPosition, wxDefaultSize,
-                                      wxDIRP_USE_TEXTCTRL | wxDIRP_DIR_MUST_EXIST);
+    auto* folderLabel = new wxStaticText(this, wxID_ANY, "Media folders:");
+    m_folderList = new wxListBox(this, wxID_ANY, wxDefaultPosition, wxSize(460, 110));
+    for (const wxString& folder : cfg.mediaFolders)
+        m_folderList->Append(folder);
+
+    auto* addBtn = new wxButton(this, wxID_ANY, "Add...");
+    auto* removeBtn = new wxButton(this, wxID_ANY, "Remove");
+
+    auto* folderBtns = new wxBoxSizer(wxHORIZONTAL);
+    folderBtns->Add(addBtn, 0, wxRIGHT, 8);
+    folderBtns->Add(removeBtn, 0);
+
+    auto* folderBox = new wxBoxSizer(wxVERTICAL);
+    folderBox->Add(m_folderList, 1, wxEXPAND);
+    folderBox->Add(folderBtns, 0, wxTOP, 6);
 
     auto* delayLabel = new wxStaticText(this, wxID_ANY, "Seconds per photo:");
     m_delaySpin = new wxSpinCtrl(this, wxID_ANY, wxEmptyString,
@@ -62,8 +73,8 @@ SetupDialog::SetupDialog(wxWindow* parent, const Config& cfg)
 
     auto* grid = new wxFlexGridSizer(2, 8, 8);
     grid->AddGrowableCol(1, 1);
-    grid->Add(folderLabel, 0, wxALIGN_CENTER_VERTICAL);
-    grid->Add(m_dirPicker, 1, wxEXPAND);
+    grid->Add(folderLabel, 0, wxALIGN_TOP | wxTOP, 4);
+    grid->Add(folderBox, 1, wxEXPAND);
     grid->Add(delayLabel, 0, wxALIGN_CENTER_VERTICAL);
     grid->Add(m_delaySpin, 0, wxALIGN_CENTER_VERTICAL);
     grid->Add(videoLenLabel, 0, wxALIGN_CENTER_VERTICAL);
@@ -83,28 +94,60 @@ SetupDialog::SetupDialog(wxWindow* parent, const Config& cfg)
     buttonSizer->Add(cancel, 0);
 
     auto* mainSizer = new wxBoxSizer(wxVERTICAL);
-    mainSizer->Add(grid, 0, wxALL | wxEXPAND, 12);
+    mainSizer->Add(grid, 1, wxALL | wxEXPAND, 12);
     mainSizer->Add(buttonSizer, 0, wxALL | wxEXPAND, 12);
 
     SetSizer(mainSizer);
-    SetMinSize(wxSize(520, -1));
+    SetMinSize(wxSize(560, 430));
     Fit();
 
     save->Bind(wxEVT_BUTTON, &SetupDialog::OnSave, this);
     cancel->Bind(wxEVT_BUTTON, &SetupDialog::OnCancel, this);
+    addBtn->Bind(wxEVT_BUTTON, &SetupDialog::OnAddFolder, this);
+    removeBtn->Bind(wxEVT_BUTTON, &SetupDialog::OnRemoveFolder, this);
+}
+
+void SetupDialog::OnAddFolder(wxCommandEvent&)
+{
+    wxDirDialog dlg(this, "Choose a media folder");
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    const wxString path = dlg.GetPath();
+    if (m_folderList->FindString(path) == wxNOT_FOUND)
+        m_folderList->Append(path);
+}
+
+void SetupDialog::OnRemoveFolder(wxCommandEvent&)
+{
+    const int sel = m_folderList->GetSelection();
+    if (sel != wxNOT_FOUND)
+        m_folderList->Delete(sel);
 }
 
 void SetupDialog::OnSave(wxCommandEvent&)
 {
-    const wxString folder = m_dirPicker->GetPath();
-    if (folder.empty() || !wxDirExists(folder))
+    m_config.mediaFolders.clear();
+    for (unsigned i = 0; i < m_folderList->GetCount(); ++i)
+        m_config.mediaFolders.push_back(m_folderList->GetString(i));
+
+    bool anyExists = false;
+    for (const wxString& folder : m_config.mediaFolders)
     {
-        wxMessageBox("Please choose an existing media folder.",
+        if (wxDirExists(folder))
+        {
+            anyExists = true;
+            break;
+        }
+    }
+
+    if (m_config.mediaFolders.empty() || !anyExists)
+    {
+        wxMessageBox("Please add at least one existing media folder.",
                      "VideoSaver", wxOK | wxICON_WARNING, this);
         return; // keep the dialog open
     }
 
-    m_config.mediaFolder = folder;
     m_config.photoDelaySeconds = m_delaySpin->GetValue();
     m_config.videoLengthSeconds = m_videoLenSpin->GetValue();
     m_config.transition = static_cast<TransitionType>(m_transitionChoice->GetSelection());

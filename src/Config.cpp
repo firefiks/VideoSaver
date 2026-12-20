@@ -3,8 +3,10 @@
 #include <wx/buffer.h>
 #include <wx/dir.h>
 #include <wx/file.h>
+#include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
+#include <wx/utils.h>
 
 #include <vector>
 
@@ -145,6 +147,56 @@ bool ExtractString(const wxString& json, const wxString& key, wxString& value)
     return true;
 }
 
+bool ExtractStringArray(const wxString& json, const wxString& key,
+                        std::vector<wxString>& out)
+{
+    out.clear();
+    size_t start = FindValueStart(json, key);
+    if (start == wxString::npos)
+        return false;
+    start = SkipWhitespace(json, start);
+    if (start >= json.length() || json[start] != '[')
+        return false;
+
+    size_t end = json.find(']', start);
+    if (end == wxString::npos)
+        return false;
+
+    const wxString inner = json.SubString(start + 1, end - 1);
+    size_t i = 0;
+    while (i < inner.length())
+    {
+        while (i < inner.length() && (IsWhitespace(inner[i]) || inner[i] == ','))
+            ++i;
+        if (i >= inner.length())
+            break;
+        if (inner[i] != '"')
+            return false; // malformed entry
+
+        ++i; // skip opening quote
+        const size_t s = i;
+        bool escaped = false;
+        while (i < inner.length())
+        {
+            wxUniChar c = inner[i];
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if (c == '"')
+                break;
+            ++i;
+        }
+        if (i >= inner.length())
+            return false;
+
+        out.push_back(JsonUnescape(inner.SubString(s, i - 1)));
+        ++i; // skip closing quote
+    }
+
+    return true;
+}
+
 bool ExtractInt(const wxString& json, const wxString& key, int& value)
 {
     size_t start = FindValueStart(json, key);
@@ -237,9 +289,27 @@ wxString ConfigManager::ConfigFile()
     return ConfigDir() + wxFILE_SEP_PATH + "config.json";
 }
 
+std::vector<wxString> ConfigManager::DefaultFolders()
+{
+    std::vector<wxString> folders;
+
+    wxString pics = wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Pictures);
+    wxString vids = wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Videos);
+
+    if (pics.empty())
+        pics = wxGetHomeDir() + wxFILE_SEP_PATH + "Pictures";
+    if (vids.empty())
+        vids = wxGetHomeDir() + wxFILE_SEP_PATH + "Videos";
+
+    folders.push_back(pics);
+    folders.push_back(vids);
+    return folders;
+}
+
 bool ConfigManager::Load(Config& cfg)
 {
-    cfg = Config(); // reset to defaults
+    cfg = Config();
+    cfg.mediaFolders = DefaultFolders();
 
     const wxString path = ConfigFile();
     if (!wxFileExists(path))
@@ -249,9 +319,9 @@ bool ConfigManager::Load(Config& cfg)
     if (!ReadFileToString(path, json))
         return false;
 
-    wxString folder;
-    if (ExtractString(json, "media_folder", folder))
-        cfg.mediaFolder = folder;
+    std::vector<wxString> folders;
+    if (ExtractStringArray(json, "media_folders", folders) && !folders.empty())
+        cfg.mediaFolders = folders;
 
     int delay = cfg.photoDelaySeconds;
     if (ExtractInt(json, "photo_delay_seconds", delay))
@@ -289,9 +359,17 @@ bool ConfigManager::Save(const Config& cfg)
 
     wxString json;
     json += "{\n";
-    json += "  \"media_folder\": \"";
-    json += JsonEscape(cfg.mediaFolder);
-    json += "\",\n";
+    json += "  \"media_folders\": [\n";
+    for (size_t i = 0; i < cfg.mediaFolders.size(); ++i)
+    {
+        json += "    \"";
+        json += JsonEscape(cfg.mediaFolders[i]);
+        json += "\"";
+        if (i + 1 < cfg.mediaFolders.size())
+            json += ",";
+        json += "\n";
+    }
+    json += "  ],\n";
     json += "  \"photo_delay_seconds\": ";
     json += wxString::Format("%d", cfg.photoDelaySeconds);
     json += ",\n";
@@ -316,7 +394,12 @@ bool ConfigManager::Save(const Config& cfg)
 
 bool ConfigManager::IsUsable(const Config& cfg)
 {
-    return !cfg.mediaFolder.empty() && wxDirExists(cfg.mediaFolder);
+    for (const wxString& folder : cfg.mediaFolders)
+    {
+        if (!folder.empty() && wxDirExists(folder))
+            return true;
+    }
+    return false;
 }
 
 } // namespace VideoSaver

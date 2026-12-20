@@ -26,10 +26,10 @@ public:
     static bool IsPhotoExtension(const wxString& ext);
     static bool IsVideoExtension(const wxString& ext);
 
-    // Scan a folder for supported media files (non-recursive). Appends results
-    // to `out` and returns the number of items appended. If `includeVideos` is
-    // false, only photos are collected.
-    static size_t Scan(const wxString& folder, bool includeVideos,
+    // Recursively scan the given folders for supported media files. Appends
+    // results to `out` and returns the number of items appended. If
+    // `includeVideos` is false, only photos are collected.
+    static size_t Scan(const std::vector<wxString>& folders, bool includeVideos,
                        std::vector<MediaItem>& out);
 };
 

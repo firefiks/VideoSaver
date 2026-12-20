@@ -104,7 +104,7 @@ public:
         m_controller->SetTransitionType(cfg.transition);
 
         std::vector<MediaItem> items;
-        MediaScanner::Scan(cfg.mediaFolder, false /* photos only */, items);
+        MediaScanner::Scan(cfg.mediaFolders, false /* photos only */, items);
         if (cfg.shuffle && items.size() > 1)
         {
             std::random_device rd;

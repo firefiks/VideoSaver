@@ -66,7 +66,7 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     // Build the playlist for this monitor (independent per-monitor playlist;
     // config values are shared globally via the config file).
     std::vector<MediaItem> items;
-    MediaScanner::Scan(config.mediaFolder, config.enableVideos, items);
+    MediaScanner::Scan(config.mediaFolders, config.enableVideos, items);
     if (config.shuffle && items.size() > 1)
     {
         std::random_device rd;

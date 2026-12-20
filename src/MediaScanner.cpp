@@ -22,40 +22,62 @@ bool MediaScanner::IsVideoExtension(const wxString& ext)
            ext.CmpNoCase("wmv") == 0;
 }
 
-size_t MediaScanner::Scan(const wxString& folder, bool includeVideos,
+namespace
+{
+    void ScanRecursive(const wxString& dir, bool includeVideos,
+                       std::vector<MediaItem>& out)
+    {
+        wxDir d(dir);
+        if (!d.IsOpened())
+            return;
+
+        wxString name;
+
+        bool cont = d.GetFirst(&name, wxEmptyString, wxDIR_FILES);
+        while (cont)
+        {
+            const wxString path = dir + wxFILE_SEP_PATH + name;
+            const wxString ext = wxFileName(path).GetExt();
+
+            if (MediaScanner::IsPhotoExtension(ext))
+            {
+                MediaItem item;
+                item.path = path;
+                item.type = MediaType::Photo;
+                out.push_back(item);
+            }
+            else if (includeVideos && MediaScanner::IsVideoExtension(ext))
+            {
+                MediaItem item;
+                item.path = path;
+                item.type = MediaType::Video;
+                out.push_back(item);
+            }
+
+            cont = d.GetNext(&name);
+        }
+
+        // Recurse into subdirectories.
+        wxDir sub(dir);
+        cont = sub.GetFirst(&name, wxEmptyString, wxDIR_DIRS);
+        while (cont)
+        {
+            ScanRecursive(dir + wxFILE_SEP_PATH + name, includeVideos, out);
+            cont = sub.GetNext(&name);
+        }
+    }
+}
+
+size_t MediaScanner::Scan(const std::vector<wxString>& folders, bool includeVideos,
                           std::vector<MediaItem>& out)
 {
-    if (folder.empty() || !wxDirExists(folder))
-        return 0;
-
-    wxDir dir(folder);
-    if (!dir.IsOpened())
-        return 0;
-
-    wxArrayString files;
-    dir.GetAllFiles(folder, &files, wxEmptyString, wxDIR_FILES);
-
     const size_t before = out.size();
 
-    for (size_t i = 0; i < files.GetCount(); ++i)
+    for (const wxString& folder : folders)
     {
-        wxFileName fn(files[i]);
-        const wxString ext = fn.GetExt();
-
-        if (IsPhotoExtension(ext))
-        {
-            MediaItem item;
-            item.path = files[i];
-            item.type = MediaType::Photo;
-            out.push_back(item);
-        }
-        else if (includeVideos && IsVideoExtension(ext))
-        {
-            MediaItem item;
-            item.path = files[i];
-            item.type = MediaType::Video;
-            out.push_back(item);
-        }
+        if (folder.empty() || !wxDirExists(folder))
+            continue;
+        ScanRecursive(folder, includeVideos, out);
     }
 
     return out.size() - before;

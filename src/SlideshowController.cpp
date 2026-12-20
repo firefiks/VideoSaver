@@ -78,7 +78,11 @@ void SlideshowController::Start()
     if (m_items.empty())
         return;
 
-    m_index = 0;
+    // Start at a random item so it doesn't always open with the same file.
+    m_index = (m_items.size() > 1)
+        ? static_cast<size_t>(RandomUInt64() % m_items.size())
+        : 0;
+
     ShowCurrent();
 }
 

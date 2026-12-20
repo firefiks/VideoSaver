@@ -17,7 +17,7 @@ existing screensaver codebase, and the configuration dialog is hand-written
 - **Multi-monitor**: one fullscreen window per display.
 - **Configurable** (shared across all monitors/instances via a single config
   file):
-  - Media folder
+  - Media folders (recursive — includes subdirectories)
   - Seconds per photo
   - Shuffle order
   - Enable/disable videos
@@ -27,7 +27,7 @@ existing screensaver codebase, and the configuration dialog is hand-written
 - **Proper screensaver behavior**: `/s` runs, `/c` configures, `/p <hwnd>`
   previews (best-effort), and it exits immediately on any mouse movement,
   click, or key press.
-- **First run**: if no config file exists or the media folder is missing, the
+- **First run**: if no config file exists or no configured folder is valid, the
   setup dialog opens automatically instead of failing.
 - **Static build**: standalone `.scr` with no runtime DLL dependencies.
 
@@ -89,20 +89,28 @@ across every monitor/instance:
 
 ```json
 {
-  "media_folder": "C:\\Users\\you\\Pictures",
+  "media_folders": [
+    "C:\\Users\\you\\Pictures",
+    "C:\\Users\\you\\Videos"
+  ],
   "photo_delay_seconds": 5,
   "shuffle": false,
   "enable_videos": true,
   "video_length_seconds": 0,
-  "transition": 1,
-  "random_video_start": false
+  "transition": 3,
+  "random_video_start": true
 }
 ```
 
+- `media_folders`: list of folders scanned recursively for photos and videos.
 - `transition`: `0` None, `1` Fade, `2` Slide, `3` Random.
 - `video_length_seconds`: maximum seconds to play a video before advancing
   (`0` = play to the end).
 - `random_video_start`: if `true`, videos begin at a random position.
+
+Defaults: the user's **Pictures + Videos** folders, a **5 s** photo delay,
+**Random** transitions, **random** video start position, and a **random
+starting item** on every launch.
 
 ## Command line (screensaver contract)
 

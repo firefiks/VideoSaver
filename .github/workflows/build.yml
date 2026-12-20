@@ -12,13 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Clone and bootstrap vcpkg
+      - name: Prepare vcpkg
         shell: pwsh
         run: |
           if (-not (Test-Path 'C:\vcpkg\vcpkg.exe')) {
             git clone https://github.com/microsoft/vcpkg C:\vcpkg
-            C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
           }
+          else {
+            # The runner ships an older vcpkg; update it so the pinned
+            # builtin-baseline in vcpkg.json resolves.
+            git -C C:\vcpkg fetch origin master
+            git -C C:\vcpkg checkout -f FETCH_HEAD
+          }
+          C:\vcpkg\bootstrap-vcpkg.bat -disableMetrics
 
       - name: Configure
         shell: pwsh

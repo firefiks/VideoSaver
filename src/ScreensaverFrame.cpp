@@ -104,9 +104,10 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     // If no media backend could be created, degrade to a photos-only slideshow
     // instead of failing or crashing later.
     const bool mediaUsable = (m_mediaCtrl != nullptr);
+    const wxString backendLabel = mediaUsable ? mediaBackend : wxString("none");
     ConfigManager::Trace(wxString("ScreensaverFrame mediaUsable=") +
                          (mediaUsable ? "yes" : "no") + " backend=" +
-                         (mediaUsable ? mediaBackend : "none"));
+                         backendLabel);
     if (mediaUsable)
         m_mediaCtrl->Hide();
 

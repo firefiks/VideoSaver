@@ -8,6 +8,7 @@
 #include "Config.h"
 #include "MediaCtrlFactory.h"
 #include "PhotoPanel.h"
+#include "PhotoPreloader.h"
 #include "SlideshowController.h"
 #include "WxMediaPlayer.h"
 
@@ -47,9 +48,21 @@ SlideshowView::SlideshowView(wxWindow* parent, const Config& cfg,
     m_controller->SetRandomStartItem(cfg.randomStartItem);
     m_controller->SetMuteVideos(cfg.muteVideos);
     m_controller->SetLoopVideo(false); // advance on finish
-    m_controller->SetPlaylist(std::move(items));
 
     Bind(wxEVT_TIMER, &SlideshowView::OnTimer, this);
+    Bind(wxEVT_PRELOAD_READY, &SlideshowView::OnPreloadReady, this);
+
+    m_preloader = std::make_unique<PhotoPreloader>();
+    m_controller->SetPreloadRequester([this](const std::string& path)
+    {
+        if (m_preloader && m_photoPanel)
+        {
+            m_preloader->Request(path, m_photoPanel->GetClientSize(),
+                                 m_photoPanel->GetSizing(), this);
+        }
+    });
+
+    SetPlaylist(std::move(items));
 }
 
 SlideshowView::~SlideshowView()
@@ -74,6 +87,13 @@ void SlideshowView::Stop()
         m_controller->Stop();
 }
 
+void SlideshowView::SetPlaylist(std::vector<MediaItem> items)
+{
+    m_hasItems = !items.empty();
+    if (m_controller)
+        m_controller->SetPlaylist(std::move(items));
+}
+
 void SlideshowView::OnTimer(wxTimerEvent&)
 {
     try
@@ -84,6 +104,20 @@ void SlideshowView::OnTimer(wxTimerEvent&)
     catch (...)
     {
         ConfigManager::Trace("SlideshowView OnTimer exception");
+    }
+}
+
+void SlideshowView::OnPreloadReady(wxThreadEvent& event)
+{
+    try
+    {
+        auto result = event.GetPayload<std::shared_ptr<PreloadResult>>();
+        if (result && m_controller)
+            m_controller->OnPreloadReady(result->path, std::move(result->source), result->bitmap);
+    }
+    catch (...)
+    {
+        ConfigManager::Trace("SlideshowView OnPreloadReady exception");
     }
 }
 

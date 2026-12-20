@@ -16,6 +16,7 @@
 #include <wx/stdpaths.h>
 #include <wx/timer.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 
 #include <cstdint>
 #include <memory>
@@ -23,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "BackgroundScanner.h"
 #include "BuildInfo.h"
 #include "Config.h"
 #include "MediaScanner.h"
@@ -325,6 +327,7 @@ public:
 
 private:
     bool InitImpl();
+    void OnScanComplete(wxThreadEvent& event);
 
     // Accept the Windows screensaver command line instead of letting wxWidgets'
     // default parser reject /s /c /p /a.
@@ -346,6 +349,10 @@ private:
     {
         ConfigManager::Trace("FATAL exception (OnFatalException)");
     }
+
+    std::unique_ptr<BackgroundScanner> m_scanner;
+    std::vector<wxWeakRef<ScreensaverFrame>> m_frames;
+    std::vector<wxString> m_mediaFolders; // for the "no media found" message
 };
 
 bool VideoSaverApp::OnInit()
@@ -392,6 +399,9 @@ bool VideoSaverApp::InitImpl()
         return false;
 
     SetAppName("VideoSaver");
+
+    // Receive the background-scan result on the main thread.
+    Bind(wxEVT_SCAN_COMPLETE, &VideoSaverApp::OnScanComplete, this);
 
     // Register decoders for jpg/jpeg/png/bmp (and the rest wx supports).
     wxInitAllImageHandlers();
@@ -535,18 +545,39 @@ bool VideoSaverApp::InitImpl()
     if (count == 0)
         return false;
 
-    // Scan once up front so we can tell the user when there is nothing to show
-    // instead of sitting on an endless black screen.
-    std::vector<MediaItem> items;
-    try
+    // Create the frames immediately (with an empty playlist) so the screensaver
+    // appears at once; a background scan fills the playlist asynchronously.
+    m_mediaFolders = cfg.mediaFolders;
+
+    bool anyShown = false;
+    for (unsigned i = 0; i < count; ++i)
     {
-        MediaScanner::Scan(cfg.mediaFolders, cfg.enableVideos, items,
-                           cfg.includeSubfolders);
+        try
+        {
+            wxDisplay display(i);
+            auto* frame = new ScreensaverFrame(display.GetGeometry(), cfg, {});
+            m_frames.emplace_back(frame);
+            anyShown = true;
+        }
+        catch (...)
+        {
+            // A display failed to initialize; continue with the others.
+            ConfigManager::Trace(wxString::Format("Display %u frame creation exception", i));
+        }
     }
-    catch (...)
-    {
-        items.clear();
-    }
+
+    ConfigManager::Trace(wxString("Init done anyShown=") + (anyShown ? "yes" : "no"));
+    if (!anyShown)
+        return false;
+
+    m_scanner = std::make_unique<BackgroundScanner>();
+    m_scanner->Start(cfg.mediaFolders, cfg.enableVideos, cfg.includeSubfolders, this);
+    return true;
+}
+
+void VideoSaverApp::OnScanComplete(wxThreadEvent& event)
+{
+    std::vector<MediaItem> items = event.GetPayload<std::vector<MediaItem>>();
 
     unsigned long photoCount = 0;
     unsigned long videoCount = 0;
@@ -559,43 +590,38 @@ bool VideoSaverApp::InitImpl()
     }
 
     ConfigManager::Trace(wxString::Format(
-        "Media scan total=%lu photos=%lu videos=%lu enableVideos=%s",
+        "Media scan total=%lu photos=%lu videos=%lu",
         static_cast<unsigned long>(items.size()),
         static_cast<unsigned long>(photoCount),
-        static_cast<unsigned long>(videoCount),
-        wxString(cfg.enableVideos ? "true" : "false")));
+        static_cast<unsigned long>(videoCount)));
 
     if (items.empty())
     {
+        bool anyAlive = false;
+        for (const auto& ref : m_frames)
+        {
+            if (ref) { anyAlive = true; break; }
+        }
+        if (!anyAlive)
+            return; // the user already exited; nothing to show
+
         ConfigManager::Trace("No supported media found; showing message");
         wxString msg = "No supported photos or videos were found in:\n\n";
-        for (const wxString& folder : cfg.mediaFolders)
+        for (const wxString& folder : m_mediaFolders)
             msg += "  " + folder + "\n";
         msg += "\nSupported photos: jpg, jpeg, png, bmp\n"
                "Supported videos: mp4, avi, wmv\n\n"
                "Run VideoSaver.scr /c to add media folders, or /diag for a report.";
         wxMessageBox(msg, "VideoSaver", wxOK | wxICON_INFORMATION);
-        return false;
+        ScreensaverFrame::CloseAll();
+        return;
     }
 
-    bool anyShown = false;
-    for (unsigned i = 0; i < count; ++i)
+    for (const auto& ref : m_frames)
     {
-        try
-        {
-            wxDisplay display(i);
-            new ScreensaverFrame(display.GetGeometry(), cfg, items);
-            anyShown = true;
-        }
-        catch (...)
-        {
-            // A display failed to initialize; continue with the others.
-            ConfigManager::Trace(wxString::Format("Display %u frame creation exception", i));
-        }
+        if (ref)
+            ref->SetPlaylist(items);
     }
-
-    ConfigManager::Trace(wxString("Init done anyShown=") + (anyShown ? "yes" : "no"));
-    return anyShown;
 }
 
 wxIMPLEMENT_APP(VideoSaverApp);

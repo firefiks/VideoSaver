@@ -1,6 +1,7 @@
 #ifndef VIDEOSAVER_SLIDESHOWVIEW_H
 #define VIDEOSAVER_SLIDESHOWVIEW_H
 
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/timer.h>
 
@@ -17,6 +18,7 @@ namespace VideoSaver
 
 class IVideoPlayer;
 class PhotoPanel;
+class PhotoPreloader;
 class SlideshowController;
 
 // The shared photo+video slideshow surface: owns the PhotoPanel, the video
@@ -32,6 +34,11 @@ public:
     void Start();
     void Stop();
 
+    // Set the playlist (used by the async /s scan to fill the list after the
+    // view has been created with an empty one).
+    void SetPlaylist(std::vector<MediaItem> items);
+    bool HasItems() const { return m_hasItems; }
+
     bool VideoUsable() const { return m_mediaCtrl != nullptr; }
     const wxString& BackendName() const { return m_backend; }
 
@@ -40,13 +47,16 @@ public:
 
 private:
     void OnTimer(wxTimerEvent& event);
+    void OnPreloadReady(wxThreadEvent& event);
 
     PhotoPanel*  m_photoPanel = nullptr;
     wxMediaCtrl* m_mediaCtrl = nullptr;
-    std::unique_ptr<IVideoPlayer> m_videoPlayer; // declared before m_controller
-    wxTimer      m_timer;                        // owner = this window
+    std::unique_ptr<IVideoPlayer> m_videoPlayer;    // declared before m_controller
+    std::unique_ptr<PhotoPreloader> m_preloader;    // declared before m_controller
+    wxTimer      m_timer;                           // owner = this window
     std::unique_ptr<SlideshowController> m_controller;
     wxString     m_backend;
+    bool         m_hasItems = false;
 };
 
 } // namespace VideoSaver

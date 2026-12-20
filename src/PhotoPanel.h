@@ -27,6 +27,11 @@ public:
 
     // Select how the next photos are fitted to the panel.
     void SetSizing(PhotoSizing sizing);
+    PhotoSizing GetSizing() const { return m_sizing; }
+
+    // Scale `img` to cover/contain `size` (used by the photo preloader too).
+    static wxBitmap ScaleForPanel(const wxImage& img, const wxSize& size,
+                                  PhotoSizing sizing);
 
     // Load, scale, and show an image instantly. Returns false on decode
     // failure (panel then shows black). The source image is retained so a
@@ -59,9 +64,6 @@ public:
 private:
     void OnPaint(wxPaintEvent& event);
     void OnSize(wxSizeEvent& event);
-
-    static wxBitmap ScaleForPanel(const wxImage& img, const wxSize& size,
-                                  PhotoSizing sizing);
 
     // Size the image is scaled for. If the panel has no size yet (e.g. it was
     // just shown from a hidden state), fall back to the parent's client size.

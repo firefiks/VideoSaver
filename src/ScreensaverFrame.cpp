@@ -118,9 +118,21 @@ void ScreensaverFrame::OnSize(wxSizeEvent& event)
     }
 }
 
+void ScreensaverFrame::SetPlaylist(std::vector<MediaItem> items)
+{
+    if (!m_view)
+        return;
+    m_view->SetPlaylist(std::move(items));
+    StartPlayback();
+}
+
 void ScreensaverFrame::StartPlayback()
 {
     if (m_started || !m_view)
+        return;
+
+    // Wait for the playlist (the async scan fills it after construction).
+    if (!m_view->HasItems())
         return;
 
     const wxSize frameSize = GetClientSize();

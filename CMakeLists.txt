@@ -50,11 +50,13 @@ string(TIMESTAMP VIDEOSAVER_BUILD_DATE "%Y-%m-%d %H:%M:%S" UTC)
 
 add_executable(VideoSaver WIN32
     src/main.cpp
+    src/BackgroundScanner.cpp
     src/BuildInfo.cpp
     src/Config.cpp
     src/MediaCtrlFactory.cpp
     src/MediaScanner.cpp
     src/PhotoPanel.cpp
+    src/PhotoPreloader.cpp
     src/Playlist.cpp
     src/SlideshowController.cpp
     src/ScreensaverFrame.cpp

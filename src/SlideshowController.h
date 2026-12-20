@@ -1,10 +1,13 @@
 #ifndef VIDEOSAVER_SLIDESHOWCONTROLLER_H
 #define VIDEOSAVER_SLIDESHOWCONTROLLER_H
 
+#include <wx/bitmap.h>
 #include <wx/event.h>
 #include <wx/image.h>
 #include <wx/stopwatch.h>
 
+#include <functional>
+#include <string>
 #include <vector>
 
 #include "Config.h"
@@ -48,6 +51,11 @@ public:
     void SetMuteVideos(bool enabled);
     void SetLoopVideo(bool loop);
 
+    // Photo preload: the owner wires a requester (runs decode+scale on a
+    // worker) and delivers the result back via OnPreloadReady.
+    void SetPreloadRequester(std::function<void(const std::string& path)> requester);
+    void OnPreloadReady(const std::string& path, wxImage source, wxBitmap bitmap);
+
     // Begin playback (from a random item when enabled).
     void Start();
 
@@ -78,6 +86,7 @@ private:
     void Advance();
     void BeginTransition(const MediaItem& target, TransitionType type);
     void OnTransitionTick();
+    void RequestPreload();
     void LayoutParent();
     void OnMediaLoaded();
     void OnMediaFinished();
@@ -107,6 +116,13 @@ private:
     wxImage  m_transitionToSource; // decoded target, reused for the final draw
     int      m_transitionElapsedMs = 0;
     wxStopWatch m_transitionClock; // monotonic, so a late tick doesn't drift
+
+    // Photo preload state (next photo decoded/scaled on a worker thread).
+    std::function<void(const std::string&)> m_preloadRequester;
+    std::string m_preloadPath;
+    wxImage     m_preloadSource;
+    wxBitmap    m_preloadBitmap;
+    bool        m_preloadReady = false;
 };
 
 } // namespace VideoSaver

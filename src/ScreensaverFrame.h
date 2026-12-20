@@ -29,6 +29,10 @@ public:
     // Close every open frame and exit the application.
     static void CloseAll();
 
+    // Set the playlist and (once the window is sized) start playback. Used by
+    // the async /s scan to fill an initially empty view.
+    void SetPlaylist(std::vector<MediaItem> items);
+
 private:
     void OnMouse(wxMouseEvent& event);
     void OnKey(wxKeyEvent& event);

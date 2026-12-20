@@ -140,6 +140,13 @@
 - **`SlideshowView`** — the shared photo+video surface (photo panel + media
   control + `IVideoPlayer` + timer + controller) is built once and embedded by
   both `/s` and `/p`, so the two code paths can no longer drift apart.
+- **Background media scan** — `/s` now creates the fullscreen frames at once and
+  scans the media folders on a worker thread (`BackgroundScanner`, joined on
+  shutdown), filling the playlist when the scan completes. Large/slow libraries
+  no longer block the screensaver from appearing.
+- **Photo preload (depth 1)** — the next photo is decoded and scaled on a worker
+  thread (`PhotoPreloader`) while the current one is shown, so the transition
+  doesn't stutter on large files.
 
 ### Changed
 - **`MediaItem` is now wx-free.** `MediaItem.path` is a UTF-8 `std::string`

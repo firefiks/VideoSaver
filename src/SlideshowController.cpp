@@ -141,6 +141,40 @@ void SlideshowController::SetLoopVideo(bool loop)
     m_loopVideo = loop;
 }
 
+void SlideshowController::SetPreloadRequester(std::function<void(const std::string&)> requester)
+{
+    m_preloadRequester = std::move(requester);
+}
+
+void SlideshowController::OnPreloadReady(const std::string& path, wxImage source, wxBitmap bitmap)
+{
+    if (path != m_preloadPath)
+        return; // stale result for a different item
+
+    m_preloadSource = std::move(source);
+    m_preloadBitmap = bitmap;
+    m_preloadReady = bitmap.IsOk();
+}
+
+void SlideshowController::RequestPreload()
+{
+    m_preloadPath.clear();
+    m_preloadReady = false;
+    m_preloadSource = wxImage();
+    m_preloadBitmap = wxBitmap();
+
+    if (m_transitionType == TransitionType::None || m_playlist.Size() <= 1)
+        return;
+
+    const MediaItem& next = m_playlist.PeekNext();
+    if (next.type != MediaType::Photo)
+        return;
+
+    m_preloadPath = next.path;
+    if (m_preloadRequester)
+        m_preloadRequester(next.path);
+}
+
 void SlideshowController::StartTimer(int milliseconds, bool oneShot)
 {
     if (!m_timer)
@@ -184,6 +218,10 @@ void SlideshowController::Stop()
     StopTimer();
     m_state = State::Stopped;
     m_transitionToSource = wxImage();
+    m_preloadReady = false;
+    m_preloadPath.clear();
+    m_preloadSource = wxImage();
+    m_preloadBitmap = wxBitmap();
     ConfigManager::Trace("Controller::Stop");
     if (m_video)
         m_video->Stop();
@@ -265,6 +303,10 @@ void SlideshowController::EnterPhotoShowing()
     const int delayMs = m_photoDelaySeconds * 1000;
     ConfigManager::Trace(wxString::Format("EnterPhotoShowing state=%s delayMs=%d",
                                           StateName(static_cast<int>(m_state)), delayMs));
+
+    // Decode the next photo in the background while this one is shown.
+    RequestPreload();
+
     StartTimer(delayMs);
 }
 
@@ -361,8 +403,27 @@ void SlideshowController::BeginTransition(const MediaItem& target, TransitionTyp
     ConfigManager::Trace("BeginTransition start");
 
     const wxBitmap from = m_photoPanel->GetBitmap();
-    wxImage targetImage = m_photoPanel->LoadImage(MediaPath(target));
-    const wxBitmap to = m_photoPanel->MakeScaledBitmap(targetImage);
+
+    wxImage targetSource;
+    wxBitmap to;
+    const bool usedPreload = m_preloadReady && m_preloadPath == target.path &&
+                             m_preloadBitmap.IsOk();
+    if (usedPreload)
+    {
+        to = m_preloadBitmap;
+        targetSource = std::move(m_preloadSource);
+    }
+    else
+    {
+        targetSource = m_photoPanel->LoadImage(MediaPath(target));
+        to = m_photoPanel->MakeScaledBitmap(targetSource);
+    }
+
+    // Consume the preload state regardless of the outcome.
+    m_preloadReady = false;
+    m_preloadPath.clear();
+    m_preloadSource = wxImage();
+    m_preloadBitmap = wxBitmap();
 
     if (!from.IsOk() || !to.IsOk())
     {
@@ -372,7 +433,7 @@ void SlideshowController::BeginTransition(const MediaItem& target, TransitionTyp
         return;
     }
 
-    m_transitionToSource = std::move(targetImage);
+    m_transitionToSource = std::move(targetSource);
     m_transitionElapsedMs = 0;
     m_transitionClock.Start();
     m_state = State::Transition;

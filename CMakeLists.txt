@@ -52,12 +52,15 @@ add_executable(VideoSaver WIN32
     src/main.cpp
     src/BuildInfo.cpp
     src/Config.cpp
+    src/MediaCtrlFactory.cpp
     src/MediaScanner.cpp
     src/PhotoPanel.cpp
     src/Playlist.cpp
     src/SlideshowController.cpp
     src/ScreensaverFrame.cpp
     src/SetupDialog.cpp
+    src/SlideshowView.cpp
+    src/Transition.cpp
     src/WxMediaPlayer.cpp
 )
 

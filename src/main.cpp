@@ -26,11 +26,9 @@
 #include "BuildInfo.h"
 #include "Config.h"
 #include "MediaScanner.h"
-#include "PhotoPanel.h"
 #include "ScreensaverFrame.h"
 #include "SetupDialog.h"
-#include "SlideshowController.h"
-#include "WxMediaPlayer.h"
+#include "SlideshowView.h"
 
 #ifdef __WXMSW__
     #include <windows.h>
@@ -257,18 +255,12 @@ wxString BuildDiagnostics(const Config& cfg)
 class PreviewWindow : public wxNativeWindow
 {
 public:
-    PreviewWindow()
-        : wxNativeWindow(),
-          m_photoPanel(nullptr),
-          m_mediaCtrl(nullptr),
-          m_timer(this)
-    {
-    }
+    PreviewWindow() = default;
 
     ~PreviewWindow() override
     {
-        if (m_controller)
-            m_controller->Stop();
+        if (m_view)
+            m_view->Stop();
     }
 
     bool Init(wxWindow* parent, wxNativeWindowHandle handle, const Config& cfg)
@@ -278,40 +270,8 @@ public:
 
         SetBackgroundColour(*wxBLACK);
 
-        m_photoPanel = new PhotoPanel(this);
-
-        wxString backend;
-        m_mediaCtrl = CreateMediaCtrl(this, backend);
-        const bool videoUsable = (m_mediaCtrl != nullptr);
-        if (videoUsable)
-        {
-            m_videoPlayer = std::make_unique<WxMediaPlayer>(m_mediaCtrl);
-            m_mediaCtrl->Hide();
-        }
-
-        wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
-        sizer->Add(m_photoPanel, 1, wxEXPAND);
-        if (videoUsable)
-            sizer->Add(m_mediaCtrl, 1, wxEXPAND);
-        SetSizer(sizer);
-
-        m_controller = std::make_unique<SlideshowController>(
-            m_photoPanel, videoUsable ? m_mediaCtrl : nullptr, m_videoPlayer.get(), &m_timer);
-        m_controller->SetShuffle(cfg.shuffle);
-        m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
-        m_controller->SetVideoLengthSeconds(cfg.videoLengthSeconds);
-        m_controller->SetTransitionType(cfg.transition);
-        m_controller->SetTransitionDurationMs(cfg.transitionDurationMs);
-        m_controller->SetPhotoSizing(cfg.photoSizing);
-        m_controller->SetRandomVideoStart(cfg.randomVideoStart);
-        m_controller->SetRandomStartItem(cfg.randomStartItem);
-        m_controller->SetMuteVideos(cfg.muteVideos);
-        m_controller->SetLoopVideo(false);
-
-        Bind(wxEVT_TIMER, &PreviewWindow::OnTimer, this);
-
         std::vector<MediaItem> items;
-        MediaScanner::Scan(cfg.mediaFolders, videoUsable && cfg.enableVideos, items,
+        MediaScanner::Scan(cfg.mediaFolders, cfg.enableVideos, items,
                            cfg.includeSubfolders);
 
         unsigned long photos = 0;
@@ -323,41 +283,27 @@ public:
             else
                 ++videos;
         }
-
         const unsigned long itemCount = static_cast<unsigned long>(items.size());
-        m_controller->SetPlaylist(std::move(items));
 
-        const wxString backendLabel = videoUsable ? backend : wxString("none");
+        m_view = std::make_unique<SlideshowView>(this, cfg, std::move(items));
+
+        wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(m_view.get(), 1, wxEXPAND);
+        SetSizer(sizer);
+
         Layout();
         ConfigManager::Trace(wxString::Format(
             "PreviewWindow init client=%dx%d videoUsable=%s backend=%s photos=%lu videos=%lu items=%lu",
             GetClientSize().x, GetClientSize().y,
-            videoUsable ? "yes" : "no", backendLabel,
+            m_view->VideoUsable() ? "yes" : "no", m_view->BackendName(),
             photos, videos, itemCount));
 
-        m_controller->Start();
+        m_view->Start();
         return true;
     }
 
 private:
-    void OnTimer(wxTimerEvent&)
-    {
-        try
-        {
-            if (m_controller)
-                m_controller->OnTimerTick();
-        }
-        catch (...)
-        {
-            ConfigManager::Trace("PreviewWindow OnTimer exception");
-        }
-    }
-
-    PhotoPanel*  m_photoPanel;
-    wxMediaCtrl* m_mediaCtrl;
-    std::unique_ptr<IVideoPlayer> m_videoPlayer; // declared before m_controller
-    wxTimer      m_timer;
-    std::unique_ptr<SlideshowController> m_controller;
+    std::unique_ptr<SlideshowView> m_view;
 };
 
 #endif // __WXMSW__

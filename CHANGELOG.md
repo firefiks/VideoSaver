@@ -134,6 +134,12 @@
   Foundation/libmpv backend can be added without touching the controller.
 - **`test_core` unit tests** for `Config::Validate` + enum mapping, `Playlist`
   ordering, and `MediaScanner` (temp directory), run via `ctest`.
+- **`Transition` interface** — Fade and Slide are separate classes created by a
+  factory; the panel/controller drive a single `Transition` object, so adding a
+  new effect means adding one class instead of editing a switch statement.
+- **`SlideshowView`** — the shared photo+video surface (photo panel + media
+  control + `IVideoPlayer` + timer + controller) is built once and embedded by
+  both `/s` and `/p`, so the two code paths can no longer drift apart.
 
 ### Changed
 - **`MediaItem` is now wx-free.** `MediaItem.path` is a UTF-8 `std::string`
@@ -142,6 +148,8 @@
 - **Config validation is centralized.** All clamping and enum↔JSON mapping live
   in `ConfigManager::Validate` and `TransitionFromInt`/`PhotoSizingFromInt`
   (single mapping point), used by load, save and the setup dialog.
+- `CreateMediaCtrl` moved to `MediaCtrlFactory.{h,cpp}` (backend selection and
+  the static media-backend force-linking now live there).
 - **Build identity is now recorded.** Every run writes the version, git commit,
   build time, executable path, size and last-modified time to `trace.txt` and
   `diagnostics.txt`, and the Windows binary carries a `VERSIONINFO` resource

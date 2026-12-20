@@ -2,30 +2,15 @@
 
 #include <wx/app.h>
 #include <wx/cursor.h>
-#include <wx/log.h>
-#include <wx/mediactrl.h>
 #include <wx/sizer.h>
 #include <wx/weakref.h>
 
 #include <algorithm>
-#include <random>
 #include <utility>
 #include <vector>
 
-#include "MediaScanner.h"
 #include "PhotoPanel.h"
-#include "SlideshowController.h"
-#include "WxMediaPlayer.h"
-
-// Static MSW build: wxMediaCtrl backends live in their own object files and are
-// otherwise discarded by the linker. Force-link them (same as the official
-// mediaplayer sample).
-#if defined(__WXMSW__) && !defined(WXUSINGDLL)
-    #include <wx/link.h>
-    wxFORCE_LINK_MODULE(wxmediabackend_am)
-    wxFORCE_LINK_MODULE(wxmediabackend_qt)
-    wxFORCE_LINK_MODULE(wxmediabackend_wmp10)
-#endif
+#include "SlideshowView.h"
 
 namespace VideoSaver
 {
@@ -39,58 +24,12 @@ namespace
     }
 }
 
-#ifdef __WXMSW__
-// On Windows, wxMediaCtrl's default backend selection can pick the legacy
-// DirectShow/ActiveMovie control, which on current Windows often doesn't
-// deliver wxEVT_MEDIA_LOADED (or fires spurious stop events). Prefer the
-// WMP10 ActiveX backend and only fall back to DirectShow if WMP10 can't be
-// created at all (e.g. Windows without Media Player Legacy).
-wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
-{
-    const wxString backends[] = { wxMEDIABACKEND_WMP10,
-                                  wxMEDIABACKEND_DIRECTSHOW };
-    for (const wxString& backend : backends)
-    {
-        // A missing backend is expected (we try the next one); don't let
-        // wxWidgets log it as a user-visible error dialog.
-        wxLogNull suppressLogs;
-        wxMediaCtrl* ctrl = new wxMediaCtrl();
-        if (ctrl->Create(parent, wxID_ANY, wxEmptyString,
-                         wxDefaultPosition, wxDefaultSize,
-                         wxMEDIACTRLPLAYERCONTROLS_NONE, backend))
-        {
-            backendName = backend;
-            return ctrl;
-        }
-        ConfigManager::Trace("MediaCtrl creation failed for backend " + backend);
-        delete ctrl;
-    }
-    return nullptr;
-}
-#else
-wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
-{
-    wxMediaCtrl* ctrl = new wxMediaCtrl(parent, wxID_ANY, wxEmptyString,
-                                        wxDefaultPosition, wxDefaultSize,
-                                        wxMEDIACTRLPLAYERCONTROLS_NONE);
-    if (ctrl->GetHandle() == 0)
-    {
-        delete ctrl;
-        return nullptr;
-    }
-    backendName = "default";
-    return ctrl;
-}
-#endif
-
 ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& config,
                                    std::vector<MediaItem> items)
     : wxFrame(nullptr, wxID_ANY, wxEmptyString,
               screenRect.GetPosition(), screenRect.GetSize(),
               wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP | wxBORDER_NONE),
-      m_photoPanel(nullptr),
-      m_mediaCtrl(nullptr),
-      m_timer(this)
+      m_view(nullptr)
 {
     ConfigManager::Trace(wxString::Format(
         "ScreensaverFrame ctor rect=(%d,%d %dx%d) items=%lu",
@@ -100,55 +39,21 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     SetBackgroundColour(*wxBLACK);
     SetCursor(wxCursor(wxCURSOR_BLANK));
 
-    m_photoPanel = new PhotoPanel(this);
-
-    wxString mediaBackend;
-    m_mediaCtrl = CreateMediaCtrl(this, mediaBackend);
-
-    // If no media backend could be created, degrade to a photos-only slideshow
-    // instead of failing or crashing later.
-    const bool mediaUsable = (m_mediaCtrl != nullptr);
-    const wxString backendLabel = mediaUsable ? mediaBackend : wxString("none");
-    ConfigManager::Trace(wxString("ScreensaverFrame mediaUsable=") +
-                         (mediaUsable ? "yes" : "no") + " backend=" +
-                         backendLabel);
-    if (mediaUsable)
-    {
-        m_videoPlayer = std::make_unique<WxMediaPlayer>(m_mediaCtrl);
-        m_mediaCtrl->Hide();
-    }
+    // Each monitor gets its own SlideshowView, hence its own Playlist with its
+    // own RNG, so the displays shuffle independently.
+    m_view = std::make_unique<SlideshowView>(this, config, std::move(items));
 
     wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(m_photoPanel, 1, wxEXPAND);
-    if (mediaUsable)
-        sizer->Add(m_mediaCtrl, 1, wxEXPAND);
+    sizer->Add(m_view.get(), 1, wxEXPAND);
     SetSizer(sizer);
 
-    // Each monitor gets its own controller, hence its own Playlist with its own
-    // RNG, so the displays shuffle independently.
-    m_controller = std::make_unique<SlideshowController>(
-        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr, m_videoPlayer.get(), &m_timer);
-    m_controller->SetShuffle(config.shuffle);
-    m_controller->SetPhotoDelaySeconds(config.photoDelaySeconds);
-    m_controller->SetVideoLengthSeconds(config.videoLengthSeconds);
-    m_controller->SetTransitionType(config.transition);
-    m_controller->SetTransitionDurationMs(config.transitionDurationMs);
-    m_controller->SetPhotoSizing(config.photoSizing);
-    m_controller->SetRandomVideoStart(config.randomVideoStart);
-    m_controller->SetRandomStartItem(config.randomStartItem);
-    m_controller->SetMuteVideos(config.muteVideos);
-    m_controller->SetLoopVideo(false); // advance on finish
-    m_controller->SetPlaylist(std::move(items));
-
-    // The frame (a window) owns the timer; its wxEVT_TIMER is delivered here
-    // and forwarded to the controller.
-    Bind(wxEVT_TIMER, &ScreensaverFrame::OnTimer, this);
     Bind(wxEVT_SIZE, &ScreensaverFrame::OnSize, this);
 
     BindExitEvents(this, this);
-    BindExitEvents(m_photoPanel, this);
-    if (mediaUsable)
-        BindExitEvents(m_mediaCtrl, this);
+    BindExitEvents(m_view.get(), this);
+    BindExitEvents(m_view->GetPhotoPanel(), this);
+    if (m_view->VideoUsable())
+        BindExitEvents(m_view->GetMediaWindow(), this);
 
     m_clock.Start();
     m_mouseBaseline = wxGetMousePosition();
@@ -157,9 +62,6 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     Raise();
     SetFocus();
 
-    // Ensure the sizer lays out the children (giving the photo panel its real
-    // size) before the first image loads — otherwise the first photo is scaled
-    // to a 0x0 area and appears black.
     Layout();
     ConfigManager::Trace(wxString::Format("ScreensaverFrame layout client=%dx%d",
                                           GetClientSize().x, GetClientSize().y));
@@ -194,19 +96,6 @@ ScreensaverFrame::~ScreensaverFrame()
     frames.erase(std::remove(frames.begin(), frames.end(), this), frames.end());
 }
 
-void ScreensaverFrame::OnTimer(wxTimerEvent&)
-{
-    try
-    {
-        if (m_controller)
-            m_controller->OnTimerTick();
-    }
-    catch (...)
-    {
-        ConfigManager::Trace("ScreensaverFrame OnTimer exception");
-    }
-}
-
 void ScreensaverFrame::OnSize(wxSizeEvent& event)
 {
     event.Skip();
@@ -231,11 +120,11 @@ void ScreensaverFrame::OnSize(wxSizeEvent& event)
 
 void ScreensaverFrame::StartPlayback()
 {
-    if (m_started || !m_controller)
+    if (m_started || !m_view)
         return;
 
     const wxSize frameSize = GetClientSize();
-    const wxSize panelSize = m_photoPanel ? m_photoPanel->GetClientSize() : wxSize();
+    const wxSize panelSize = m_view->GetPhotoPanel()->GetClientSize();
     const bool sized = frameSize.x > 0 && frameSize.y > 0 &&
                        panelSize.x > 0 && panelSize.y > 0;
 
@@ -266,7 +155,7 @@ void ScreensaverFrame::StartPlayback()
     ConfigManager::Trace(wxString::Format(
         "StartPlayback panel=%dx%d frame=%dx%d attempts=%d",
         panelSize.x, panelSize.y, frameSize.x, frameSize.y, m_startAttempts));
-    m_controller->Start();
+    m_view->Start();
 }
 
 void ScreensaverFrame::BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame)
@@ -350,8 +239,8 @@ void ScreensaverFrame::OnKey(wxKeyEvent&)
 void ScreensaverFrame::OnClose(wxCloseEvent& event)
 {
     ConfigManager::Trace("ScreensaverFrame OnClose");
-    if (m_controller)
-        m_controller->Stop();
+    if (m_view)
+        m_view->Stop();
     event.Skip(); // default: destroy the window
 
     // If Windows (or a session shutdown) closed just this one frame, make sure

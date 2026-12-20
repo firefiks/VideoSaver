@@ -6,16 +6,20 @@
 #include <wx/panel.h>
 #include <wx/string.h>
 
+#include <memory>
+
 #include "Config.h"
 
 namespace VideoSaver
 {
 
+class Transition;
+
 // A panel that renders a photo scaled to the screen. `PhotoSizing::Fill`
 // preserves the aspect ratio and crops overflowing edges ("cover");
 // `PhotoSizing::Fit` preserves the aspect ratio and leaves black bars
-// ("contain"). Supports animated transitions (crossfade / slide) between two
-// bitmaps.
+// ("contain"). Supports animated transitions between two bitmaps via a
+// Transition object (Fade/Slide).
 class PhotoPanel : public wxPanel
 {
 public:
@@ -41,9 +45,10 @@ public:
     wxBitmap MakeScaledBitmap(const wxImage& img) const;
     wxBitmap MakeScaledBitmap(const wxString& path) const;
 
-    // Start/update an animated transition between two bitmaps (t in [0, 1]).
-    void SetTransition(const wxBitmap& from, const wxBitmap& to,
-                       TransitionType type, double t);
+    // Start/step/finish an animated transition between two bitmaps.
+    void BeginTransition(TransitionType type, const wxBitmap& from, const wxBitmap& to);
+    void StepTransition(double t);
+    void EndTransition();
 
     // Currently displayed bitmap (empty if none).
     const wxBitmap& GetBitmap() const { return m_bitmap; }
@@ -57,15 +62,12 @@ private:
 
     static wxBitmap ScaleForPanel(const wxImage& img, const wxSize& size,
                                   PhotoSizing sizing);
-    static wxImage MakePanelImage(const wxBitmap& bmp, const wxSize& panelSize);
-    static wxImage ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize,
-                                const wxSize& panelSize);
-    static wxImage BlendImages(const wxImage& a, const wxImage& b, double t);
 
     // Size the image is scaled for. If the panel has no size yet (e.g. it was
     // just shown from a hidden state), fall back to the parent's client size.
     wxSize TargetSize() const;
-    void ResetFadeState();
+
+    void ResetTransition();
 
     PhotoSizing m_sizing = PhotoSizing::Fill;
 
@@ -74,22 +76,10 @@ private:
     bool     m_hasImage = false;
     wxSize   m_lastSize;    // last size m_bitmap was scaled for
 
-    // Active transition state (valid while m_transitioning is true).
-    bool           m_transitioning = false;
-    TransitionType m_activeTransition = TransitionType::None;
-    wxBitmap       m_transitionFrom;
-    wxBitmap       m_transitionTo;
-    double         m_transitionT = 0.0;
-
-    // Crossfade is rendered from downscaled, opaque source images that are
-    // blended in software into a single opaque frame. This deliberately avoids
-    // per-pixel alpha bitmaps / wxGraphicsContext layers, which are fragile in
-    // the Windows GDI+ backend.
-    wxSize   m_fadeSize;
-    wxImage  m_fadeFromSmall;
-    wxImage  m_fadeToSmall;
-    wxBitmap m_fadeFrame;
-    double   m_fadeFrameT = -1.0;
+    // Active transition (valid while m_transition is non-null).
+    bool                       m_transitioning = false;
+    double                     m_transitionT = 0.0;
+    std::unique_ptr<Transition> m_transition;
 };
 
 } // namespace VideoSaver

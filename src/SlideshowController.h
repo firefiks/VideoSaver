@@ -1,7 +1,6 @@
 #ifndef VIDEOSAVER_SLIDESHOWCONTROLLER_H
 #define VIDEOSAVER_SLIDESHOWCONTROLLER_H
 
-#include <wx/bitmap.h>
 #include <wx/event.h>
 #include <wx/image.h>
 #include <wx/stopwatch.h>
@@ -105,11 +104,8 @@ private:
     State m_state = State::Stopped;
 
     // Transition state.
-    wxBitmap m_transitionFrom;
-    wxBitmap m_transitionTo;
     wxImage  m_transitionToSource; // decoded target, reused for the final draw
     int      m_transitionElapsedMs = 0;
-    TransitionType m_activeTransition = TransitionType::None;
     wxStopWatch m_transitionClock; // monotonic, so a late tick doesn't drift
 };
 

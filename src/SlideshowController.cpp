@@ -360,26 +360,24 @@ void SlideshowController::BeginTransition(const MediaItem& target, TransitionTyp
 {
     ConfigManager::Trace("BeginTransition start");
 
-    m_activeTransition = type;
-    m_transitionElapsedMs = 0;
-    m_transitionClock.Start();
+    const wxBitmap from = m_photoPanel->GetBitmap();
+    wxImage targetImage = m_photoPanel->LoadImage(MediaPath(target));
+    const wxBitmap to = m_photoPanel->MakeScaledBitmap(targetImage);
 
-    m_transitionFrom = m_photoPanel->GetBitmap();
-    m_transitionToSource = m_photoPanel->LoadImage(MediaPath(target));
-    m_transitionTo = m_photoPanel->MakeScaledBitmap(m_transitionToSource);
-
-    if (!m_transitionFrom.IsOk() || !m_transitionTo.IsOk())
+    if (!from.IsOk() || !to.IsOk())
     {
         ConfigManager::Trace("BeginTransition missing bitmap; instant switch");
-        m_transitionToSource = wxImage();
         // Could not prepare either bitmap; fall back to an instant switch.
         ShowCurrent();
         return;
     }
 
+    m_transitionToSource = std::move(targetImage);
+    m_transitionElapsedMs = 0;
+    m_transitionClock.Start();
     m_state = State::Transition;
-    ConfigManager::Trace("BeginTransition calling SetTransition t=0");
-    m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, type, 0.0);
+
+    m_photoPanel->BeginTransition(type, from, to);
     ConfigManager::Trace("BeginTransition timer start");
     StartTimer(kTransitionTickMs);
 }
@@ -403,7 +401,7 @@ void SlideshowController::OnTransitionTick()
             if (m_transitionToSource.IsOk())
                 m_photoPanel->SetImage(std::move(m_transitionToSource));
             else
-                m_photoPanel->SetBitmap(m_transitionTo);
+                m_photoPanel->EndTransition();
         }
         m_transitionToSource = wxImage();
         EnterPhotoShowing();
@@ -417,7 +415,7 @@ void SlideshowController::OnTransitionTick()
                                                   static_cast<int>(t * 1000.0)));
         }
         if (m_photoPanel)
-            m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, m_activeTransition, t);
+            m_photoPanel->StepTransition(t);
         StartTimer(kTransitionTickMs);
     }
 }

@@ -3,7 +3,6 @@
 
 #include <wx/bitmap.h>
 #include <wx/event.h>
-#include <wx/timer.h>
 
 #include <vector>
 
@@ -12,6 +11,7 @@
 
 class wxMediaCtrl;
 class wxMediaEvent;
+class wxTimer;
 class wxWindow;
 
 namespace VideoSaver
@@ -22,12 +22,17 @@ class PhotoPanel;
 // Drives a playlist of photos and videos on a single display: photos advance
 // on a timer (with an optional transition), videos play via wxMediaCtrl and
 // advance on completion (or after a configurable length cap).
+//
+// The timer is owned by the window (frame), not by this handler: wxTimer
+// delivers its event to its owner, and a handler bound on the wxTimer object
+// itself never runs (this caused the slideshow to freeze on the first photo).
 class SlideshowController : public wxEvtHandler
 {
 public:
-    // Either pointer may be null (e.g. a photo-only preview passes a null
-    // mediaCtrl), and the controller degrades gracefully.
-    SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl);
+    // mediaCtrl and timer may be null in degenerate cases (e.g. a photo-only
+    // preview), and the controller degrades gracefully.
+    SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl,
+                        wxTimer* timer);
 
     void SetPlaylist(std::vector<MediaItem> items);
     void SetPhotoDelaySeconds(int seconds);
@@ -36,7 +41,7 @@ public:
     void SetRandomVideoStart(bool enabled);
     void SetLoopVideo(bool loop);
 
-    // Begin playback from the first item.
+    // Begin playback from a random item.
     void Start();
 
     // Stop playback and timers.
@@ -45,8 +50,19 @@ public:
     // Advance to the next item (wraps around).
     void Next();
 
+    // Called by the owning window each time its wxTimer fires.
+    void OnTimerTick();
+
 private:
-    enum class State { Stopped, PhotoDelay, Transition, VideoPlaying, PendingSkip };
+    enum class State
+    {
+        Stopped,
+        PhotoDelay,
+        Transition,
+        VideoLoading,  // waiting for MEDIA_LOADED (with a watchdog timeout)
+        VideoPlaying,
+        PendingSkip
+    };
 
     void ShowCurrent();
     void ShowPhoto();
@@ -57,12 +73,15 @@ private:
     void OnTransitionTick();
     void LayoutParent();
 
-    void OnTimer(wxTimerEvent& event);
+    void StartTimer(int milliseconds, bool oneShot = true);
+    void StopTimer();
+
     void OnMediaLoaded(wxMediaEvent& event);
     void OnMediaFinished(wxMediaEvent& event);
 
     PhotoPanel*  m_photoPanel;
     wxMediaCtrl* m_mediaCtrl;
+    wxTimer*     m_timer;
 
     std::vector<MediaItem> m_items;
     size_t m_index = 0;
@@ -81,8 +100,6 @@ private:
     size_t   m_transitionTargetIndex = 0;
     int      m_transitionElapsedMs = 0;
     TransitionType m_activeTransition = TransitionType::None;
-
-    wxTimer m_timer;
 };
 
 } // namespace VideoSaver

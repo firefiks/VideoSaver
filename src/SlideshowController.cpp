@@ -2,6 +2,7 @@
 
 #include <wx/filefn.h>
 #include <wx/mediactrl.h>
+#include <wx/timer.h>
 #include <wx/window.h>
 
 #include <cstdint>
@@ -17,6 +18,8 @@ namespace
 {
     const int kTransitionDurationMs = 700; // total transition time
     const int kTransitionTickMs = 25;      // animation frame interval
+    const int kVideoLoadTimeoutMs = 10000; // give up on a video that never loads
+    const int kSkipDelayMs = 100;          // brief pause before skipping a bad item
 
     std::uint64_t RandomUInt64()
     {
@@ -28,13 +31,12 @@ namespace
     }
 }
 
-SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl)
+SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl,
+                                         wxTimer* timer)
     : m_photoPanel(photoPanel),
       m_mediaCtrl(mediaCtrl),
-      m_timer(this)
+      m_timer(timer)
 {
-    m_timer.Bind(wxEVT_TIMER, &SlideshowController::OnTimer, this);
-
     if (m_mediaCtrl)
     {
         m_mediaCtrl->Bind(wxEVT_MEDIA_LOADED, &SlideshowController::OnMediaLoaded, this);
@@ -73,6 +75,18 @@ void SlideshowController::SetLoopVideo(bool loop)
     m_loopVideo = loop;
 }
 
+void SlideshowController::StartTimer(int milliseconds, bool oneShot)
+{
+    if (m_timer)
+        m_timer->Start(milliseconds, oneShot);
+}
+
+void SlideshowController::StopTimer()
+{
+    if (m_timer)
+        m_timer->Stop();
+}
+
 void SlideshowController::Start()
 {
     if (m_items.empty())
@@ -88,7 +102,7 @@ void SlideshowController::Start()
 
 void SlideshowController::Stop()
 {
-    m_timer.Stop();
+    StopTimer();
     m_state = State::Stopped;
     if (m_mediaCtrl)
     {
@@ -104,7 +118,7 @@ void SlideshowController::Next()
 
 void SlideshowController::ShowCurrent()
 {
-    m_timer.Stop();
+    StopTimer();
 
     if (m_items.empty())
     {
@@ -120,10 +134,20 @@ void SlideshowController::ShowCurrent()
 
 void SlideshowController::ShowPhoto()
 {
+    bool shown = true;
     if (m_photoPanel)
     {
         m_photoPanel->Show();
-        m_photoPanel->SetImage(m_items[m_index].path);
+        shown = m_photoPanel->SetImage(m_items[m_index].path);
+    }
+
+    if (!shown)
+    {
+        // Unreadable/corrupt image: skip it quickly instead of sitting on a
+        // black frame for the full photo delay.
+        m_state = State::PendingSkip;
+        StartTimer(kSkipDelayMs);
+        return;
     }
 
     EnterPhotoShowing();
@@ -137,7 +161,7 @@ void SlideshowController::EnterPhotoShowing()
     LayoutParent();
 
     m_state = State::PhotoDelay;
-    m_timer.Start(m_photoDelaySeconds * 1000, true /* one shot */);
+    StartTimer(m_photoDelaySeconds * 1000);
 }
 
 void SlideshowController::ShowVideo()
@@ -150,7 +174,7 @@ void SlideshowController::ShowVideo()
         m_mediaCtrl->Show();
         LayoutParent();
 
-        m_state = State::VideoPlaying;
+        m_state = State::VideoLoading;
 
         bool loaded = false;
         try
@@ -166,14 +190,20 @@ void SlideshowController::ShowVideo()
         {
             // Could not load this video; skip to the next item shortly.
             m_state = State::PendingSkip;
-            m_timer.Start(100, true);
+            StartTimer(kSkipDelayMs);
+        }
+        else
+        {
+            // Some backends accept Load() but never deliver wxEVT_MEDIA_LOADED
+            // (e.g. unsupported codecs); don't hang on them.
+            StartTimer(kVideoLoadTimeoutMs);
         }
     }
     else
     {
         // No media control available (photo-only preview): skip videos.
         m_state = State::PendingSkip;
-        m_timer.Start(100, true);
+        StartTimer(kSkipDelayMs);
     }
 }
 
@@ -182,7 +212,7 @@ void SlideshowController::Advance()
     if (m_items.empty())
         return;
 
-    m_timer.Stop();
+    StopTimer();
 
     const size_t nextIndex = (m_index + 1) % m_items.size();
     const bool fromPhoto = m_items[m_index].type == MediaType::Photo;
@@ -226,7 +256,7 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
 
     m_state = State::Transition;
     m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, type, 0.0);
-    m_timer.Start(kTransitionTickMs, true);
+    StartTimer(kTransitionTickMs);
 }
 
 void SlideshowController::OnTransitionTick()
@@ -245,7 +275,7 @@ void SlideshowController::OnTransitionTick()
     {
         if (m_photoPanel)
             m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, m_activeTransition, t);
-        m_timer.Start(kTransitionTickMs, true);
+        StartTimer(kTransitionTickMs);
     }
 }
 
@@ -261,20 +291,23 @@ void SlideshowController::LayoutParent()
         parent->Layout();
 }
 
-void SlideshowController::OnTimer(wxTimerEvent&)
+void SlideshowController::OnTimerTick()
 {
     switch (m_state)
     {
     case State::PhotoDelay:  Advance();         break; // photo shown long enough
     case State::Transition:  OnTransitionTick(); break; // animation frame
+    case State::VideoLoading: Advance();        break; // video load watchdog fired
     case State::VideoPlaying: Advance();        break; // length cap reached
-    case State::PendingSkip: Advance();         break; // skip failed video
+    case State::PendingSkip: Advance();         break; // skip failed media
     case State::Stopped:                        break;
     }
 }
 
 void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 {
+    StopTimer(); // cancel the video load watchdog
+
     if (m_mediaCtrl)
     {
         try
@@ -294,16 +327,14 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
         {
             // Backend misbehaved; skip to the next item instead of hanging.
             m_state = State::PendingSkip;
-            m_timer.Start(100, true);
+            StartTimer(kSkipDelayMs);
             return;
         }
     }
 
+    m_state = State::VideoPlaying;
     if (m_videoLengthSeconds > 0)
-    {
-        m_state = State::VideoPlaying;
-        m_timer.Start(m_videoLengthSeconds * 1000, true);
-    }
+        StartTimer(m_videoLengthSeconds * 1000);
 }
 
 void SlideshowController::OnMediaFinished(wxMediaEvent&)
@@ -327,7 +358,7 @@ void SlideshowController::OnMediaFinished(wxMediaEvent&)
         if (m_videoLengthSeconds > 0)
         {
             m_state = State::VideoPlaying;
-            m_timer.Start(m_videoLengthSeconds * 1000, true);
+            StartTimer(m_videoLengthSeconds * 1000);
         }
     }
     else

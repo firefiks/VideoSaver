@@ -36,10 +36,14 @@ namespace
     }
 }
 
-ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& config)
+ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& config,
+                                   std::vector<MediaItem> items)
     : wxFrame(nullptr, wxID_ANY, wxEmptyString,
               screenRect.GetPosition(), screenRect.GetSize(),
-              wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP | wxBORDER_NONE)
+              wxFRAME_NO_TASKBAR | wxSTAY_ON_TOP | wxBORDER_NONE),
+      m_photoPanel(nullptr),
+      m_mediaCtrl(nullptr),
+      m_timer(this)
 {
     FrameRegistry().push_back(this);
 
@@ -63,10 +67,8 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
         sizer->Add(m_mediaCtrl, 1, wxEXPAND);
     SetSizer(sizer);
 
-    // Build the playlist for this monitor (independent per-monitor playlist;
-    // config values are shared globally via the config file).
-    std::vector<MediaItem> items;
-    MediaScanner::Scan(config.mediaFolders, config.enableVideos, items);
+    // Each monitor gets its own copy of the playlist, independently shuffled
+    // so the displays do not have to stay in lockstep.
     if (config.shuffle && items.size() > 1)
     {
         std::random_device rd;
@@ -75,13 +77,17 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     }
 
     m_controller = std::make_unique<SlideshowController>(
-        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr);
+        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr, &m_timer);
     m_controller->SetPhotoDelaySeconds(config.photoDelaySeconds);
     m_controller->SetVideoLengthSeconds(config.videoLengthSeconds);
     m_controller->SetTransitionType(config.transition);
     m_controller->SetRandomVideoStart(config.randomVideoStart);
     m_controller->SetLoopVideo(false); // advance on finish
     m_controller->SetPlaylist(std::move(items));
+
+    // The frame (a window) owns the timer; its wxEVT_TIMER is delivered here
+    // and forwarded to the controller.
+    Bind(wxEVT_TIMER, &ScreensaverFrame::OnTimer, this);
 
     BindExitEvents(this, this);
     BindExitEvents(m_photoPanel, this);
@@ -104,6 +110,12 @@ ScreensaverFrame::~ScreensaverFrame()
 {
     auto& frames = FrameRegistry();
     frames.erase(std::remove(frames.begin(), frames.end(), this), frames.end());
+}
+
+void ScreensaverFrame::OnTimer(wxTimerEvent&)
+{
+    if (m_controller)
+        m_controller->OnTimerTick();
 }
 
 void ScreensaverFrame::BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame)

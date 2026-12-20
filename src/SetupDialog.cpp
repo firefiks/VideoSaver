@@ -12,6 +12,8 @@
 #include <wx/spinctrl.h>
 #include <wx/stattext.h>
 
+#include "MediaScanner.h"
+
 namespace VideoSaver
 {
 
@@ -154,6 +156,30 @@ void SetupDialog::OnSave(wxCommandEvent&)
     m_config.shuffle = m_shuffleCheck->GetValue();
     m_config.enableVideos = m_videosCheck->GetValue();
     m_config.randomVideoStart = m_randomStartCheck->GetValue();
+
+    // Warn when the selected folders contain no supported media; otherwise the
+    // screensaver would show nothing at all.
+    std::vector<MediaItem> found;
+    try
+    {
+        MediaScanner::Scan(m_config.mediaFolders, m_config.enableVideos, found);
+    }
+    catch (...)
+    {
+        found.clear();
+    }
+
+    if (found.empty())
+    {
+        const int answer = wxMessageBox(
+            "No supported photos or videos were found in the selected folders.\n\n"
+            "Supported photos: jpg, jpeg, png, bmp\n"
+            "Supported videos: mp4, avi, wmv\n\n"
+            "Save anyway?",
+            "VideoSaver", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+        if (answer != wxYES)
+            return; // keep the dialog open
+    }
 
     if (!ConfigManager::Save(m_config))
     {

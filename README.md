@@ -120,6 +120,20 @@ starting item** on every launch.
 | `/c`        | Open the configuration dialog                  |
 | `/p <hwnd>` | Preview into the given window (best-effort)    |
 | `/a <hwnd>` | Legacy password change → treated as configure  |
+| `/diag`     | Write `%APPDATA%\VideoSaver\diagnostics.txt`   |
+
+### Diagnostics
+
+If the screensaver shows nothing, run:
+
+```powershell
+.\VideoSaver.scr /diag
+```
+
+It writes `%APPDATA%\VideoSaver\diagnostics.txt` listing the effective settings,
+every configured folder (whether it exists and how many photos/videos were found
+in it), playlist totals, and the first 50 media files. Paste that file when
+reporting a problem.
 
 ## Multi-monitor
 
@@ -149,7 +163,7 @@ VideoSaver/
 ├── LICENSE
 ├── .github/workflows/build.yml
 └── src/
-    ├── main.cpp               /s /c /p handling + first-run redirect
+    ├── main.cpp               /s /c /p /diag handling + first-run redirect
     ├── Config.{h,cpp}         %APPDATA%\VideoSaver\config.json
     ├── SetupDialog.{h,cpp}    hand-written config dialog
     ├── MediaScanner.{h,cpp}   folder scan + extension filter

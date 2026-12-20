@@ -44,6 +44,7 @@ private:
     void OnSize(wxSizeEvent& event);
 
     static wxBitmap ScaleCover(const wxImage& img, const wxSize& size);
+    static wxImage MakeFadeImage(const wxBitmap& bmp);
 
     wxBitmap m_bitmap;    // current (cover-scaled) image
     bool     m_hasImage = false;
@@ -54,6 +55,10 @@ private:
     wxBitmap       m_transitionFrom;
     wxBitmap       m_transitionTo;
     double         m_transitionT = 0.0;
+
+    // Downscaled copy of m_transitionTo used to build the alpha-blended fade
+    // overlay (cheaper than full-resolution per-frame compositing).
+    wxImage        m_fadeToSmall;
 };
 
 } // namespace VideoSaver

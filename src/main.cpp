@@ -2,11 +2,17 @@
 // Author: firefiks — https://github.com/firefiks
 
 #include <wx/wx.h>
+#include <wx/buffer.h>
 #include <wx/cmdline.h>
+#include <wx/datetime.h>
 #include <wx/display.h>
+#include <wx/file.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
 #include <wx/image.h>
 #include <wx/sizer.h>
 #include <wx/stdpaths.h>
+#include <wx/timer.h>
 #include <wx/utils.h>
 
 #include <cstdint>
@@ -32,13 +38,14 @@ using namespace VideoSaver;
 namespace
 {
 
-enum class Mode { Run, Configure, Preview };
+enum class Mode { Run, Configure, Preview, Diagnose };
 
 // Windows screensaver invocation:
 //   /s        run fullscreen
 //   /c[:hwnd] configure
 //   /p <hwnd> preview (or /p:<hwnd>)
 //   /a <hwnd> legacy password change -> treated as configure
+//   /diag     write %APPDATA%\VideoSaver\diagnostics.txt and exit
 Mode ParseMode(int argc, wxChar** argv, wxULongLong_t* previewHwnd)
 {
     Mode mode = Mode::Run;
@@ -51,6 +58,10 @@ Mode ParseMode(int argc, wxChar** argv, wxULongLong_t* previewHwnd)
         if (arg == "/s" || arg == "-s")
         {
             mode = Mode::Run;
+        }
+        else if (arg == "/diag" || arg == "-diag")
+        {
+            mode = Mode::Diagnose;
         }
         else if (arg == "/c" || arg.StartsWith("/c:") ||
                  arg == "-c" || arg.StartsWith("-c:") ||
@@ -75,6 +86,134 @@ Mode ParseMode(int argc, wxChar** argv, wxULongLong_t* previewHwnd)
     return mode;
 }
 
+const wxChar* TransitionName(TransitionType type)
+{
+    switch (type)
+    {
+    case TransitionType::None: return wxT("None");
+    case TransitionType::Fade: return wxT("Fade");
+    case TransitionType::Slide: return wxT("Slide");
+    case TransitionType::Random: return wxT("Random");
+    }
+    return wxT("Unknown");
+}
+
+bool WriteTextFile(const wxString& path, const wxString& text)
+{
+    wxFile file(path, wxFile::write);
+    if (!file.IsOpened())
+        return false;
+
+    const wxScopedCharBuffer utf8 = text.utf8_str();
+    return file.Write(utf8.data(), utf8.length()) == utf8.length();
+}
+
+// Human-readable report used by `/diag` to find out why the slideshow has
+// nothing (or the wrong things) to show.
+wxString BuildDiagnostics(const Config& cfg)
+{
+    wxString out;
+    out += "VideoSaver diagnostics\n";
+    out += "Generated: " + wxDateTime::Now().FormatISOCombined(' ') + "\n";
+    out += "wxWidgets: ";
+    out += wxVERSION_STRING;
+    out += "\n";
+    out += "Config file: " + ConfigManager::ConfigFile() + "\n";
+    out += "Config file exists: ";
+    out += wxFileExists(ConfigManager::ConfigFile()) ? "yes" : "no";
+    out += "\n\n";
+
+    out += "Settings:\n";
+    out += wxString::Format("  photo_delay_seconds: %d\n", cfg.photoDelaySeconds);
+    out += "  enable_videos: ";
+    out += cfg.enableVideos ? "true" : "false";
+    out += "\n";
+    out += wxString::Format("  video_length_seconds: %d\n", cfg.videoLengthSeconds);
+    out += wxString::Format("  transition: %d (%s)\n",
+                            static_cast<int>(cfg.transition),
+                            TransitionName(cfg.transition));
+    out += "  shuffle: ";
+    out += cfg.shuffle ? "true" : "false";
+    out += "\n";
+    out += "  random_video_start: ";
+    out += cfg.randomVideoStart ? "true" : "false";
+    out += "\n\n";
+
+    out += "Media folders (scanned recursively):\n";
+    if (cfg.mediaFolders.empty())
+        out += "  (none configured)\n";
+
+    std::vector<MediaItem> all;
+    unsigned long totalPhotos = 0;
+    unsigned long totalVideos = 0;
+
+    for (const wxString& folder : cfg.mediaFolders)
+    {
+        out += "  " + folder + "\n";
+        if (folder.empty())
+        {
+            out += "    exists: no (empty path)\n";
+            continue;
+        }
+
+        const bool exists = wxDirExists(folder);
+        out += "    exists: ";
+        out += exists ? "yes" : "no";
+        out += "\n";
+        if (!exists)
+            continue;
+
+        std::vector<MediaItem> items;
+        try
+        {
+            MediaScanner::Scan(std::vector<wxString>{ folder }, true, items);
+        }
+        catch (...)
+        {
+            items.clear();
+        }
+
+        unsigned long photos = 0;
+        unsigned long videos = 0;
+        for (const MediaItem& item : items)
+        {
+            if (item.type == MediaType::Photo)
+                ++photos;
+            else
+                ++videos;
+            all.push_back(item);
+        }
+        totalPhotos += photos;
+        totalVideos += videos;
+
+        out += wxString::Format("    photos: %lu\n", photos);
+        out += wxString::Format("    videos: %lu\n", videos);
+    }
+
+    out += "\nPlaylist summary:\n";
+    out += wxString::Format("  total photos: %lu\n", totalPhotos);
+    out += wxString::Format("  total videos: %lu\n", totalVideos);
+    out += wxString::Format("  items to play (videos enabled): %lu\n",
+                            totalPhotos + (cfg.enableVideos ? totalVideos : 0UL));
+    out += wxString::Format("  items to play (videos disabled): %lu\n", totalPhotos);
+
+    out += "\nFirst media files found:\n";
+    const size_t maxList = 50;
+    for (size_t i = 0; i < all.size() && i < maxList; ++i)
+    {
+        out += "  [";
+        out += (all[i].type == MediaType::Photo) ? "photo" : "video";
+        out += "] " + all[i].path + "\n";
+    }
+    if (all.size() > maxList)
+    {
+        out += wxString::Format("  ... and %lu more\n",
+                                static_cast<unsigned long>(all.size() - maxList));
+    }
+
+    return out;
+}
+
 #ifdef __WXMSW__
 
 // Best-effort preview window rendered into the HWND supplied by the Screen
@@ -84,7 +223,9 @@ class PreviewFrame : public wxFrame
 public:
     PreviewFrame(HWND parentHwnd, const Config& cfg)
         : wxFrame(nullptr, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-                  wxBORDER_NONE | wxFRAME_NO_TASKBAR)
+                  wxBORDER_NONE | wxFRAME_NO_TASKBAR),
+          m_photoPanel(nullptr),
+          m_timer(this)
     {
         SetBackgroundColour(*wxBLACK);
 
@@ -99,9 +240,11 @@ public:
         sizer->Add(m_photoPanel, 1, wxEXPAND);
         SetSizer(sizer);
 
-        m_controller = std::make_unique<SlideshowController>(m_photoPanel, nullptr);
+        m_controller = std::make_unique<SlideshowController>(m_photoPanel, nullptr, &m_timer);
         m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
         m_controller->SetTransitionType(cfg.transition);
+
+        Bind(wxEVT_TIMER, &PreviewFrame::OnTimer, this);
 
         std::vector<MediaItem> items;
         MediaScanner::Scan(cfg.mediaFolders, false /* photos only */, items);
@@ -126,7 +269,14 @@ public:
     }
 
 private:
+    void OnTimer(wxTimerEvent&)
+    {
+        if (m_controller)
+            m_controller->OnTimerTick();
+    }
+
     PhotoPanel* m_photoPanel;
+    wxTimer     m_timer;
     std::unique_ptr<SlideshowController> m_controller;
 };
 
@@ -201,6 +351,23 @@ bool VideoSaverApp::InitImpl()
     Config cfg;
     ConfigManager::Load(cfg);
 
+    // /diag -> write a diagnostics report and exit.
+    if (mode == Mode::Diagnose)
+    {
+        const wxString path = ConfigManager::ConfigDir() + wxFILE_SEP_PATH + "diagnostics.txt";
+        const wxString dir = ConfigManager::ConfigDir();
+        bool ok = wxDirExists(dir) ||
+                  wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+        if (ok)
+            ok = WriteTextFile(path, BuildDiagnostics(cfg));
+
+        wxString msg = ok ? wxString("Diagnostics written to:\n\n")
+                          : wxString("Could not write diagnostics to:\n\n");
+        msg += path;
+        wxMessageBox(msg, "VideoSaver", wxOK | (ok ? wxICON_INFORMATION : wxICON_ERROR));
+        return false;
+    }
+
     // /c  -> open configuration dialog, then exit.
     if (mode == Mode::Configure)
     {
@@ -250,13 +417,37 @@ bool VideoSaverApp::InitImpl()
     if (count == 0)
         return false;
 
+    // Scan once up front so we can tell the user when there is nothing to show
+    // instead of sitting on an endless black screen.
+    std::vector<MediaItem> items;
+    try
+    {
+        MediaScanner::Scan(cfg.mediaFolders, cfg.enableVideos, items);
+    }
+    catch (...)
+    {
+        items.clear();
+    }
+
+    if (items.empty())
+    {
+        wxString msg = "No supported photos or videos were found in:\n\n";
+        for (const wxString& folder : cfg.mediaFolders)
+            msg += "  " + folder + "\n";
+        msg += "\nSupported photos: jpg, jpeg, png, bmp\n"
+               "Supported videos: mp4, avi, wmv\n\n"
+               "Run VideoSaver.scr /c to add media folders, or /diag for a report.";
+        wxMessageBox(msg, "VideoSaver", wxOK | wxICON_INFORMATION);
+        return false;
+    }
+
     bool anyShown = false;
     for (unsigned i = 0; i < count; ++i)
     {
         try
         {
             wxDisplay display(i);
-            new ScreensaverFrame(display.GetGeometry(), cfg);
+            new ScreensaverFrame(display.GetGeometry(), cfg, items);
             anyShown = true;
         }
         catch (...)

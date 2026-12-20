@@ -11,10 +11,14 @@ namespace VideoSaver
 
 namespace
 {
+    // Fade overlays are built from a copy of the destination capped to this
+    // size on its longest side; it is stretched to the panel when drawn.
+    const int kFadeMaxSide = 1280;
+
     // Draw a cover-scaled bitmap centered on `size`, optionally offset in x
-    // (used by the slide transition) and with the given opacity.
+    // (used by the slide transition).
     void DrawCover(wxGraphicsContext* gc, const wxBitmap& bmp,
-                   const wxSize& size, double alpha, double xOffset)
+                   const wxSize& size, double xOffset)
     {
         if (!gc || !bmp.IsOk())
             return;
@@ -22,14 +26,9 @@ namespace
         const double x = (size.x - bmp.GetWidth()) / 2.0 + xOffset;
         const double y = (size.y - bmp.GetHeight()) / 2.0;
 
-        // wxGraphicsContext has no SetAlpha(); draw into a temporary layer and
-        // composite it back with the requested opacity (portable across the
-        // GDI+ (Windows) and Cairo (Linux) backends).
-        gc->BeginLayer(alpha);
         gc->DrawBitmap(bmp, x, y,
                        static_cast<double>(bmp.GetWidth()),
                        static_cast<double>(bmp.GetHeight()));
-        gc->EndLayer();
     }
 }
 
@@ -67,6 +66,35 @@ wxBitmap PhotoPanel::ScaleCover(const wxImage& img, const wxSize& size)
     }
 }
 
+wxImage PhotoPanel::MakeFadeImage(const wxBitmap& bmp)
+{
+    try
+    {
+        if (!bmp.IsOk())
+            return wxImage();
+
+        wxImage img = bmp.ConvertToImage();
+        if (!img.IsOk())
+            return wxImage();
+
+        const int w = img.GetWidth();
+        const int h = img.GetHeight();
+        const int maxSide = std::max(w, h);
+        if (maxSide <= kFadeMaxSide)
+            return img;
+
+        const double scale = static_cast<double>(kFadeMaxSide) / maxSide;
+        const int sw = std::max(1, static_cast<int>(w * scale + 0.5));
+        const int sh = std::max(1, static_cast<int>(h * scale + 0.5));
+        img.Rescale(sw, sh, wxIMAGE_QUALITY_NORMAL);
+        return img;
+    }
+    catch (...)
+    {
+        return wxImage();
+    }
+}
+
 bool PhotoPanel::SetImage(const wxString& path)
 {
     try
@@ -81,6 +109,7 @@ bool PhotoPanel::SetImage(const wxString& path)
         m_bitmap = ScaleCover(img, GetClientSize());
         m_hasImage = m_bitmap.IsOk();
         m_transitioning = false;
+        m_fadeToSmall = wxImage();
         Refresh();
         return m_hasImage;
     }
@@ -96,6 +125,7 @@ void PhotoPanel::SetBitmap(const wxBitmap& bmp)
     m_bitmap = bmp;
     m_hasImage = bmp.IsOk();
     m_transitioning = false;
+    m_fadeToSmall = wxImage();
     Refresh();
 }
 
@@ -119,6 +149,19 @@ void PhotoPanel::SetTransition(const wxBitmap& from, const wxBitmap& to,
     m_activeTransition = type;
     m_transitionT = t;
     m_transitioning = true;
+
+    if (type == TransitionType::Fade)
+    {
+        // t == 0 marks the start of a new transition; rebuild the downscaled
+        // overlay once instead of on every animation tick.
+        if (t <= 0.0 || !m_fadeToSmall.IsOk())
+            m_fadeToSmall = MakeFadeImage(to);
+    }
+    else
+    {
+        m_fadeToSmall = wxImage();
+    }
+
     Refresh();
 }
 
@@ -127,6 +170,7 @@ void PhotoPanel::Clear()
     m_hasImage = false;
     m_bitmap = wxBitmap();
     m_transitioning = false;
+    m_fadeToSmall = wxImage();
     Refresh();
 }
 
@@ -166,20 +210,47 @@ void PhotoPanel::OnPaint(wxPaintEvent&)
         {
             if (m_activeTransition == TransitionType::Fade)
             {
-                DrawCover(gc, m_transitionFrom, size, 1.0, 0.0);
-                DrawCover(gc, m_transitionTo, size, m_transitionT, 0.0);
+                // wxGraphicsContext::BeginLayer() is an unimplemented no-op in
+                // the Windows GDI+ backend, so crossfade by drawing a per-frame
+                // alpha copy of the destination over the source instead.
+                DrawCover(gc, m_transitionFrom, size, 0.0);
+
+                const double alpha = std::clamp(m_transitionT, 0.0, 1.0);
+                if (m_fadeToSmall.IsOk() && alpha > 0.0 && size.x > 0 && size.y > 0)
+                {
+                    wxImage overlay = m_fadeToSmall.Copy();
+                    if (!overlay.HasAlpha())
+                        overlay.InitAlpha();
+
+                    unsigned char* alphaPtr = overlay.GetAlpha();
+                    const size_t count = static_cast<size_t>(overlay.GetWidth()) *
+                                         static_cast<size_t>(overlay.GetHeight());
+                    if (alphaPtr)
+                    {
+                        std::fill(alphaPtr, alphaPtr + count,
+                                  static_cast<unsigned char>(alpha * 255.0 + 0.5));
+                    }
+
+                    wxBitmap overlayBmp(overlay);
+                    if (overlayBmp.IsOk())
+                    {
+                        gc->DrawBitmap(overlayBmp, 0, 0,
+                                       static_cast<double>(size.x),
+                                       static_cast<double>(size.y));
+                    }
+                }
             }
             else // Slide
             {
                 const double w = size.x;
                 const double offset = m_transitionT * w;
-                DrawCover(gc, m_transitionFrom, size, 1.0, -offset);
-                DrawCover(gc, m_transitionTo, size, 1.0, w - offset);
+                DrawCover(gc, m_transitionFrom, size, -offset);
+                DrawCover(gc, m_transitionTo, size, w - offset);
             }
         }
         else if (m_bitmap.IsOk())
         {
-            DrawCover(gc, m_bitmap, size, 1.0, 0.0);
+            DrawCover(gc, m_bitmap, size, 0.0);
         }
 
         delete gc;

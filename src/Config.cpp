@@ -271,7 +271,7 @@ bool WriteStringToFile(const wxString& path, const wxString& content)
 
     wxScopedCharBuffer utf8 = content.utf8_str();
     size_t len = utf8.length();
-    return file.Write(utf8.data(), len) == (ssize_t)len;
+    return file.Write(utf8.data(), len) == len;
 }
 
 } // namespace

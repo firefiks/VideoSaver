@@ -3,9 +3,11 @@
 #include <wx/dcbuffer.h>
 #include <wx/dcclient.h>
 #include <wx/graphics.h>
+#include <wx/log.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace VideoSaver
 {
@@ -55,6 +57,11 @@ PhotoPanel::PhotoPanel(wxWindow* parent)
     Bind(wxEVT_SIZE, &PhotoPanel::OnSize, this);
 }
 
+void PhotoPanel::SetSizing(PhotoSizing sizing)
+{
+    m_sizing = sizing;
+}
+
 void PhotoPanel::ResetFadeState()
 {
     m_fadeSize = wxSize();
@@ -64,7 +71,8 @@ void PhotoPanel::ResetFadeState()
     m_fadeFrameT = -1.0;
 }
 
-wxBitmap PhotoPanel::ScaleCover(const wxImage& img, const wxSize& size)
+wxBitmap PhotoPanel::ScaleForPanel(const wxImage& img, const wxSize& size,
+                                   PhotoSizing sizing)
 {
     try
     {
@@ -76,10 +84,15 @@ wxBitmap PhotoPanel::ScaleCover(const wxImage& img, const wxSize& size)
         if (iw <= 0 || ih <= 0)
             return wxBitmap();
 
-        const double scale = std::max(static_cast<double>(size.x) / iw,
-                                      static_cast<double>(size.y) / ih);
-        const int w = static_cast<int>(iw * scale + 0.5);
-        const int h = static_cast<int>(ih * scale + 0.5);
+        const double scaleX = static_cast<double>(size.x) / iw;
+        const double scaleY = static_cast<double>(size.y) / ih;
+        // Fill = cover (crop overflow), Fit = contain (black bars).
+        const double scale = (sizing == PhotoSizing::Fit)
+            ? std::min(scaleX, scaleY)
+            : std::max(scaleX, scaleY);
+
+        const int w = std::max(1, static_cast<int>(iw * scale + 0.5));
+        const int h = std::max(1, static_cast<int>(ih * scale + 0.5));
         return wxBitmap(img.Scale(w, h, wxIMAGE_QUALITY_HIGH));
     }
     catch (...)
@@ -90,14 +103,70 @@ wxBitmap PhotoPanel::ScaleCover(const wxImage& img, const wxSize& size)
     }
 }
 
-wxImage PhotoPanel::ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize)
+// Render exactly what the panel shows for `bmp` (centered, cropping overflow)
+// onto an opaque black panel-sized image. Used for fade frames so the
+// crossfade matches the final Fill/Fit rendering instead of squashing the
+// whole source image into the screen aspect ratio.
+wxImage PhotoPanel::MakePanelImage(const wxBitmap& bmp, const wxSize& panelSize)
+{
+    try
+    {
+        if (!bmp.IsOk() || panelSize.x <= 0 || panelSize.y <= 0)
+            return wxImage();
+
+        wxImage src = bmp.ConvertToImage();
+        if (!src.IsOk())
+            return wxImage();
+
+        wxImage out(panelSize.x, panelSize.y);
+        unsigned char* dst = out.GetData();
+        const unsigned char* srcData = src.GetData();
+        if (!dst || !srcData)
+            return wxImage();
+
+        std::memset(dst, 0, static_cast<size_t>(panelSize.x) *
+                                 static_cast<size_t>(panelSize.y) * 3u);
+
+        const int copyW = std::min(src.GetWidth(), panelSize.x);
+        const int copyH = std::min(src.GetHeight(), panelSize.y);
+        if (copyW <= 0 || copyH <= 0)
+            return out;
+
+        const int srcX = (src.GetWidth() - copyW) / 2;
+        const int srcY = (src.GetHeight() - copyH) / 2;
+        const int dstX = (panelSize.x - copyW) / 2;
+        const int dstY = (panelSize.y - copyH) / 2;
+
+        for (int y = 0; y < copyH; ++y)
+        {
+            const unsigned char* srcRow =
+                srcData + (static_cast<size_t>(srcY + y) *
+                           static_cast<size_t>(src.GetWidth()) +
+                           static_cast<size_t>(srcX)) * 3u;
+            unsigned char* dstRow =
+                dst + (static_cast<size_t>(dstY + y) *
+                       static_cast<size_t>(panelSize.x) +
+                       static_cast<size_t>(dstX)) * 3u;
+            std::memcpy(dstRow, srcRow, static_cast<size_t>(copyW) * 3u);
+        }
+
+        return out;
+    }
+    catch (...)
+    {
+        return wxImage();
+    }
+}
+
+wxImage PhotoPanel::ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize,
+                                 const wxSize& panelSize)
 {
     try
     {
         if (!bmp.IsOk() || smallSize.x <= 0 || smallSize.y <= 0)
             return wxImage();
 
-        wxImage img = bmp.ConvertToImage();
+        wxImage img = MakePanelImage(bmp, panelSize);
         if (!img.IsOk())
             return wxImage();
 
@@ -152,6 +221,9 @@ bool PhotoPanel::SetImage(const wxString& path)
 {
     try
     {
+        // Corrupt images may make wxWidgets image handlers log errors; never let
+        // those turn into a user-visible dialog.
+        wxLogNull suppressLogs;
         wxImage img(path);
         if (!img.IsOk())
         {
@@ -159,7 +231,7 @@ bool PhotoPanel::SetImage(const wxString& path)
             return false;
         }
 
-        m_bitmap = ScaleCover(img, GetClientSize());
+        m_bitmap = ScaleForPanel(img, GetClientSize(), m_sizing);
         m_hasImage = m_bitmap.IsOk();
         m_transitioning = false;
         ResetFadeState();
@@ -182,11 +254,12 @@ void PhotoPanel::SetBitmap(const wxBitmap& bmp)
     Refresh();
 }
 
-wxBitmap PhotoPanel::MakeCoverBitmap(const wxString& path) const
+wxBitmap PhotoPanel::MakeScaledBitmap(const wxString& path) const
 {
     try
     {
-        return ScaleCover(wxImage(path), GetClientSize());
+        wxLogNull suppressLogs;
+        return ScaleForPanel(wxImage(path), GetClientSize(), m_sizing);
     }
     catch (...)
     {
@@ -211,11 +284,12 @@ void PhotoPanel::SetTransition(const wxBitmap& from, const wxBitmap& to,
             // opaque source images and drop any cached blended frame.
             if (t <= 0.0 || !m_fadeFromSmall.IsOk() || !m_fadeToSmall.IsOk())
             {
-                m_fadeSize = FitSmallSize(GetClientSize(), kFadeMaxSide);
+                const wxSize panelSize = GetClientSize();
+                m_fadeSize = FitSmallSize(panelSize, kFadeMaxSide);
                 if (m_fadeSize.x > 0 && m_fadeSize.y > 0)
                 {
-                    m_fadeFromSmall = ToSmallImage(from, m_fadeSize);
-                    m_fadeToSmall = ToSmallImage(to, m_fadeSize);
+                    m_fadeFromSmall = ToSmallImage(from, m_fadeSize, panelSize);
+                    m_fadeToSmall = ToSmallImage(to, m_fadeSize, panelSize);
                 }
                 else
                 {

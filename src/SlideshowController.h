@@ -38,7 +38,11 @@ public:
     void SetPhotoDelaySeconds(int seconds);
     void SetVideoLengthSeconds(int seconds);   // 0 = play full video
     void SetTransitionType(TransitionType type);
+    void SetTransitionDurationMs(int milliseconds);
+    void SetPhotoSizing(PhotoSizing sizing);
     void SetRandomVideoStart(bool enabled);
+    void SetRandomStartItem(bool enabled);
+    void SetMuteVideos(bool enabled);
     void SetLoopVideo(bool loop);
 
     // Begin playback from a random item.
@@ -88,9 +92,13 @@ private:
 
     int  m_photoDelaySeconds = 5;
     int  m_videoLengthSeconds = 0;
+    int  m_transitionDurationMs = 700;
     bool m_randomVideoStart = false;
+    bool m_randomStartItem = true;
+    bool m_muteVideos = false;
     bool m_loopVideo = false;
     TransitionType m_transitionType = TransitionType::None;
+    PhotoSizing m_photoSizing = PhotoSizing::Fill;
 
     State m_state = State::Stopped;
 

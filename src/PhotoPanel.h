@@ -11,23 +11,28 @@
 namespace VideoSaver
 {
 
-// A panel that renders a photo scaled to "cover" its client area (aspect ratio
-// preserved, overflowing parts cropped), centered on a black background.
-// Supports animated transitions (crossfade / slide) between two bitmaps.
+// A panel that renders a photo scaled to the screen. `PhotoSizing::Fill`
+// preserves the aspect ratio and crops overflowing edges ("cover");
+// `PhotoSizing::Fit` preserves the aspect ratio and leaves black bars
+// ("contain"). Supports animated transitions (crossfade / slide) between two
+// bitmaps.
 class PhotoPanel : public wxPanel
 {
 public:
     explicit PhotoPanel(wxWindow* parent);
 
-    // Load, cover-scale, and show an image instantly. Returns false on decode
+    // Select how the next photos are fitted to the panel.
+    void SetSizing(PhotoSizing sizing);
+
+    // Load, scale, and show an image instantly. Returns false on decode
     // failure (panel then shows black).
     bool SetImage(const wxString& path);
 
     // Show a pre-scaled bitmap instantly (no file access).
     void SetBitmap(const wxBitmap& bmp);
 
-    // Prepare a cover-scaled bitmap for the current client size (empty on error).
-    wxBitmap MakeCoverBitmap(const wxString& path) const;
+    // Prepare a scaled bitmap for the current client size (empty on error).
+    wxBitmap MakeScaledBitmap(const wxString& path) const;
 
     // Start/update an animated transition between two bitmaps (t in [0, 1]).
     void SetTransition(const wxBitmap& from, const wxBitmap& to,
@@ -43,13 +48,18 @@ private:
     void OnPaint(wxPaintEvent& event);
     void OnSize(wxSizeEvent& event);
 
-    static wxBitmap ScaleCover(const wxImage& img, const wxSize& size);
-    static wxImage ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize);
+    static wxBitmap ScaleForPanel(const wxImage& img, const wxSize& size,
+                                  PhotoSizing sizing);
+    static wxImage MakePanelImage(const wxBitmap& bmp, const wxSize& panelSize);
+    static wxImage ToSmallImage(const wxBitmap& bmp, const wxSize& smallSize,
+                                const wxSize& panelSize);
     static wxImage BlendImages(const wxImage& a, const wxImage& b, double t);
 
     void ResetFadeState();
 
-    wxBitmap m_bitmap;    // current (cover-scaled) image
+    PhotoSizing m_sizing = PhotoSizing::Fill;
+
+    wxBitmap m_bitmap;    // current (scaled) image
     bool     m_hasImage = false;
 
     // Active transition state (valid while m_transitioning is true).

@@ -17,13 +17,22 @@ existing screensaver codebase, and the configuration dialog is hand-written
 - **Multi-monitor**: one fullscreen window per display.
 - **Configurable** (shared across all monitors/instances via a single config
   file):
-  - Media folders (recursive — includes subdirectories)
-  - Seconds per photo
-  - Shuffle order
+  - Media folders, with an **Include subfolders** toggle (recursive by default)
+  - Seconds per photo (1–3600)
+  - **Photo sizing**: Fill screen (crop) or Fit whole photo (letterbox)
+  - Shuffle playlist order
+  - Start playlist at a random item (on/off)
   - Enable/disable videos
   - Video length cap (seconds, `0` = play the full video)
   - Video start position (beginning or random)
+  - **Mute video sound**
   - Transition style: `None`, `Fade`, `Slide`, or `Random`
+  - Transition duration (0.1–5.0 s)
+  - **Restore Defaults** button in the setup dialog
+- **Reliability**: config saves are atomic (write temp file, then replace) and
+  out-of-range values are clamped on load/save; folder scans skip unreadable
+  folders and junction/symlink loops; corrupt or unreadable photos/videos are
+  skipped instead of hanging.
 - **Proper screensaver behavior**: `/s` runs, `/c` configures, `/p <hwnd>`
   previews (best-effort), and it exits on mouse movement, click, or key press
   (a short startup grace period ignores synthetic motion events so it doesn't
@@ -54,7 +63,8 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 workload, CMake, and vcpkg, installs anything missing (via `winget`), then
 bootstraps vcpkg at `C:\vcpkg`, configures, builds, and prints the path to
 `VideoSaver.scr`. If everything is already installed, it skips straight to
-configure/build.
+configure/build. An existing vcpkg checkout that is too old to contain the
+pinned `builtin-baseline` is updated automatically.
 
 ## Manual build
 
@@ -99,19 +109,37 @@ across every monitor/instance:
   "enable_videos": true,
   "video_length_seconds": 0,
   "transition": 3,
-  "random_video_start": true
+  "transition_duration_ms": 700,
+  "random_video_start": true,
+  "mute_videos": false,
+  "photo_sizing": 0,
+  "include_subfolders": true,
+  "random_start_item": true
 }
 ```
 
-- `media_folders`: list of folders scanned recursively for photos and videos.
+- `media_folders`: list of folders scanned for photos and videos.
+- `include_subfolders`: `true` scans subfolders recursively, `false` only the
+  immediate contents of each folder.
 - `transition`: `0` None, `1` Fade, `2` Slide, `3` Random.
+- `transition_duration_ms`: fade/slide animation length in milliseconds
+  (100–5000; the dialog shows seconds).
+- `photo_sizing`: `0` Fill (cover — crop overflowing edges), `1` Fit (show the
+  whole photo with black bars).
 - `video_length_seconds`: maximum seconds to play a video before advancing
   (`0` = play to the end).
 - `random_video_start`: if `true`, videos begin at a random position.
+- `mute_videos`: if `true`, videos play with volume set to 0.
+- `random_start_item`: if `true`, each launch starts on a random playlist item;
+  if `false`, playback starts with the first item.
+- `shuffle`: randomizes playlist order (each monitor shuffles independently).
 
-Defaults: the user's **Pictures + Videos** folders, a **5 s** photo delay,
-**Random** transitions, **random** video start position, and a **random
-starting item** on every launch.
+Missing keys fall back to their defaults, and out-of-range values are clamped
+when the config is loaded or saved.
+
+Defaults: the user's **Pictures + Videos** folders (recursive), a **5 s** photo
+delay, **Fill** photo sizing, **Random** transitions (0.7 s), video audio on,
+**random** video start position, and a **random starting item** on every launch.
 
 ## Command line (screensaver contract)
 
@@ -186,6 +214,10 @@ VideoSaver/
 
 - **`wxMediaCtrl` fills the monitor by stretching**; true cover-crop is not
   cleanly supported by the control. Video is stretched to fit the display.
+  The **Photo sizing** setting (Fill/Fit) applies to photos only.
+- **Folder scanning** skips unreadable folders and (on Windows) directory
+  junctions/reparse points so a link loop cannot recurse forever. Normal
+  subfolders and files are scanned as configured.
 - **`/p` preview** embeds a real child window via `wxNativeContainerWindow` +
   `wxNativeWindow` inside the HWND supplied by Screen Saver Settings. It hosts
   the same photo + video slideshow as fullscreen mode; preview remains

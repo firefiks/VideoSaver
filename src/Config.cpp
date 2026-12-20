@@ -6,6 +6,7 @@
 #include <wx/file.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
+#include <wx/log.h>
 #include <wx/stdpaths.h>
 #include <wx/time.h>
 #include <wx/utils.h>
@@ -17,6 +18,33 @@ namespace VideoSaver
 
 namespace
 {
+
+int ClampInt(int value, int minimum, int maximum)
+{
+    if (value < minimum)
+        return minimum;
+    if (value > maximum)
+        return maximum;
+    return value;
+}
+
+// Keep values loaded from a hand-edited (or older) config inside the same
+// ranges the setup dialog offers. This prevents negative timer intervals and
+// invalid enum values from reaching the playback code.
+void NormalizeConfig(Config& cfg)
+{
+    cfg.photoDelaySeconds = ClampInt(cfg.photoDelaySeconds, 1, 3600);
+    cfg.videoLengthSeconds = ClampInt(cfg.videoLengthSeconds, 0, 3600);
+    cfg.transitionDurationMs = ClampInt(cfg.transitionDurationMs, 100, 5000);
+
+    const int transition = static_cast<int>(cfg.transition);
+    if (transition < 0 || transition > 3)
+        cfg.transition = TransitionType::Random;
+
+    const int sizing = static_cast<int>(cfg.photoSizing);
+    if (sizing < 0 || sizing > 1)
+        cfg.photoSizing = PhotoSizing::Fill;
+}
 
 // ---- Minimal JSON helpers (enough for our flat, single-level object) ----
 
@@ -119,36 +147,6 @@ size_t SkipWhitespace(const wxString& json, size_t start)
     return start;
 }
 
-bool ExtractString(const wxString& json, const wxString& key, wxString& value)
-{
-    size_t start = FindValueStart(json, key);
-    if (start == wxString::npos)
-        return false;
-    start = SkipWhitespace(json, start);
-    if (start >= json.length() || json[start] != '"')
-        return false;
-
-    ++start; // skip opening quote
-    size_t end = start;
-    bool escaped = false;
-    while (end < json.length())
-    {
-        wxUniChar c = json[end];
-        if (escaped)
-            escaped = false;
-        else if (c == '\\')
-            escaped = true;
-        else if (c == '"')
-            break;
-        ++end;
-    }
-    if (end >= json.length())
-        return false;
-
-    value = JsonUnescape(json.SubString(start, end - 1));
-    return true;
-}
-
 bool ExtractStringArray(const wxString& json, const wxString& key,
                         std::vector<wxString>& out)
 {
@@ -216,7 +214,10 @@ bool ExtractInt(const wxString& json, const wxString& key, int& value)
     bool any = false;
     while (i < json.length() && json[i] >= '0' && json[i] <= '9')
     {
-        v = v * 10 + (json[i].GetValue() - '0');
+        // Saturate instead of overflowing on absurdly large values; the
+        // per-setting clamps below turn this into a safe upper bound.
+        if (v < 100000000L)
+            v = v * 10 + (json[i].GetValue() - '0');
         ++i;
         any = true;
     }
@@ -367,13 +368,9 @@ bool ConfigManager::Load(Config& cfg)
     if (ExtractBool(json, "enable_videos", b))
         cfg.enableVideos = b;
 
-    int transition = 0;
+    int transition = static_cast<int>(cfg.transition);
     if (ExtractInt(json, "transition", transition))
-    {
-        if (transition < 0 || transition > 3)
-            transition = 0;
         cfg.transition = static_cast<TransitionType>(transition);
-    }
 
     int videoLen = 0;
     if (ExtractInt(json, "video_length_seconds", videoLen))
@@ -381,7 +378,23 @@ bool ConfigManager::Load(Config& cfg)
 
     if (ExtractBool(json, "random_video_start", b))
         cfg.randomVideoStart = b;
+    if (ExtractBool(json, "mute_videos", b))
+        cfg.muteVideos = b;
 
+    int duration = cfg.transitionDurationMs;
+    if (ExtractInt(json, "transition_duration_ms", duration))
+        cfg.transitionDurationMs = duration;
+
+    int sizing = static_cast<int>(cfg.photoSizing);
+    if (ExtractInt(json, "photo_sizing", sizing))
+        cfg.photoSizing = static_cast<PhotoSizing>(sizing);
+
+    if (ExtractBool(json, "include_subfolders", b))
+        cfg.includeSubfolders = b;
+    if (ExtractBool(json, "random_start_item", b))
+        cfg.randomStartItem = b;
+
+    NormalizeConfig(cfg);
     return true;
 }
 
@@ -391,39 +404,73 @@ bool ConfigManager::Save(const Config& cfg)
     if (!wxDirExists(dir) && !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL))
         return false;
 
+    // Never persist out-of-range values, even if a caller constructed them
+    // manually. This keeps a future Load() (and the playback timers) sane.
+    Config normalized = cfg;
+    NormalizeConfig(normalized);
+
     wxString json;
     json += "{\n";
     json += "  \"media_folders\": [\n";
-    for (size_t i = 0; i < cfg.mediaFolders.size(); ++i)
+    for (size_t i = 0; i < normalized.mediaFolders.size(); ++i)
     {
         json += "    \"";
-        json += JsonEscape(cfg.mediaFolders[i]);
+        json += JsonEscape(normalized.mediaFolders[i]);
         json += "\"";
-        if (i + 1 < cfg.mediaFolders.size())
+        if (i + 1 < normalized.mediaFolders.size())
             json += ",";
         json += "\n";
     }
     json += "  ],\n";
     json += "  \"photo_delay_seconds\": ";
-    json += wxString::Format("%d", cfg.photoDelaySeconds);
+    json += wxString::Format("%d", normalized.photoDelaySeconds);
     json += ",\n";
     json += "  \"shuffle\": ";
-    json += cfg.shuffle ? "true" : "false";
+    json += normalized.shuffle ? "true" : "false";
     json += ",\n";
     json += "  \"enable_videos\": ";
-    json += cfg.enableVideos ? "true" : "false";
+    json += normalized.enableVideos ? "true" : "false";
     json += ",\n";
     json += "  \"video_length_seconds\": ";
-    json += wxString::Format("%d", cfg.videoLengthSeconds);
+    json += wxString::Format("%d", normalized.videoLengthSeconds);
     json += ",\n";
     json += "  \"transition\": ";
-    json += wxString::Format("%d", static_cast<int>(cfg.transition));
+    json += wxString::Format("%d", static_cast<int>(normalized.transition));
+    json += ",\n";
+    json += "  \"transition_duration_ms\": ";
+    json += wxString::Format("%d", normalized.transitionDurationMs);
     json += ",\n";
     json += "  \"random_video_start\": ";
-    json += cfg.randomVideoStart ? "true" : "false";
+    json += normalized.randomVideoStart ? "true" : "false";
+    json += ",\n";
+    json += "  \"mute_videos\": ";
+    json += normalized.muteVideos ? "true" : "false";
+    json += ",\n";
+    json += "  \"photo_sizing\": ";
+    json += wxString::Format("%d", static_cast<int>(normalized.photoSizing));
+    json += ",\n";
+    json += "  \"include_subfolders\": ";
+    json += normalized.includeSubfolders ? "true" : "false";
+    json += ",\n";
+    json += "  \"random_start_item\": ";
+    json += normalized.randomStartItem ? "true" : "false";
     json += "\n}\n";
 
-    return WriteStringToFile(ConfigFile(), json);
+    // Write to a temporary file and replace the real config atomically, so a
+    // crash/power loss mid-write cannot leave a truncated config behind.
+    // wxLogNull keeps a failed rename/delete from surfacing as a wxWidgets
+    // error dialog; the caller handles the returned failure itself.
+    const wxString path = ConfigFile();
+    const wxString temp = path + ".tmp";
+    {
+        wxLogNull suppressLogs;
+        if (WriteStringToFile(temp, json) && wxRenameFile(temp, path, true))
+            return true;
+
+        if (wxFileExists(temp))
+            wxRemoveFile(temp);
+    }
+    return WriteStringToFile(path, json);
 }
 
 bool ConfigManager::IsUsable(const Config& cfg)

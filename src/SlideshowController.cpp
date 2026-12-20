@@ -16,7 +16,6 @@ namespace VideoSaver
 
 namespace
 {
-    const int kTransitionDurationMs = 700; // total transition time
     const int kTransitionTickMs = 25;      // animation frame interval
     const int kVideoLoadTimeoutMs = 10000; // give up on a video that never loads
     const int kSkipDelayMs = 100;          // brief pause before skipping a bad item
@@ -86,9 +85,35 @@ void SlideshowController::SetTransitionType(TransitionType type)
     m_transitionType = type;
 }
 
+void SlideshowController::SetTransitionDurationMs(int milliseconds)
+{
+    if (milliseconds < 100)
+        milliseconds = 100;
+    else if (milliseconds > 5000)
+        milliseconds = 5000;
+    m_transitionDurationMs = milliseconds;
+}
+
+void SlideshowController::SetPhotoSizing(PhotoSizing sizing)
+{
+    m_photoSizing = sizing;
+    if (m_photoPanel)
+        m_photoPanel->SetSizing(sizing);
+}
+
 void SlideshowController::SetRandomVideoStart(bool enabled)
 {
     m_randomVideoStart = enabled;
+}
+
+void SlideshowController::SetRandomStartItem(bool enabled)
+{
+    m_randomStartItem = enabled;
+}
+
+void SlideshowController::SetMuteVideos(bool enabled)
+{
+    m_muteVideos = enabled;
 }
 
 void SlideshowController::SetLoopVideo(bool loop)
@@ -125,14 +150,17 @@ void SlideshowController::Start()
         return;
     }
 
-    // Start at a random item so it doesn't always open with the same file.
-    m_index = (m_items.size() > 1)
+    // Optionally start at a random item so the screensaver doesn't always open
+    // with the same file. With "random start item" disabled, begin at index 0.
+    m_index = (m_randomStartItem && m_items.size() > 1)
         ? static_cast<size_t>(RandomUInt64() % m_items.size())
         : 0;
 
-    ConfigManager::Trace(wxString::Format("Controller::Start items=%lu randomIndex=%lu",
-                                          static_cast<unsigned long>(m_items.size()),
-                                          static_cast<unsigned long>(m_index)));
+    ConfigManager::Trace(wxString::Format(
+        "Controller::Start items=%lu randomIndex=%lu randomStart=%s",
+        static_cast<unsigned long>(m_items.size()),
+        static_cast<unsigned long>(m_index),
+        wxString(m_randomStartItem ? "true" : "false")));
     ShowCurrent();
 }
 
@@ -236,6 +264,13 @@ void SlideshowController::ShowVideo()
         m_mediaCtrl->Show();
         LayoutParent();
 
+        // Apply the mute setting before Load(): the WMP10 backend may start
+        // the stream briefly while opening it, before wxEVT_MEDIA_LOADED.
+        if (m_muteVideos)
+        {
+            try { m_mediaCtrl->SetVolume(0.0); } catch (...) { }
+        }
+
         m_state = State::VideoLoading;
 
         bool loaded = false;
@@ -318,7 +353,7 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
     m_transitionElapsedMs = 0;
 
     m_transitionFrom = m_photoPanel->GetBitmap();
-    m_transitionTo = m_photoPanel->MakeCoverBitmap(m_items[targetIndex].path);
+    m_transitionTo = m_photoPanel->MakeScaledBitmap(m_items[targetIndex].path);
 
     if (!m_transitionFrom.IsOk() || !m_transitionTo.IsOk())
     {
@@ -339,7 +374,8 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
 void SlideshowController::OnTransitionTick()
 {
     m_transitionElapsedMs += kTransitionTickMs;
-    const double t = static_cast<double>(m_transitionElapsedMs) / kTransitionDurationMs;
+    const double t = static_cast<double>(m_transitionElapsedMs) /
+                     static_cast<double>(m_transitionDurationMs);
 
     if (t >= 1.0)
     {
@@ -351,8 +387,12 @@ void SlideshowController::OnTransitionTick()
     }
     else
     {
-        ConfigManager::Trace(wxString::Format("Transition tick permille=%d",
-                                              static_cast<int>(t * 1000.0)));
+        // Log only a few progress lines, not every 25 ms animation frame.
+        if ((m_transitionElapsedMs / kTransitionTickMs) % 10 == 0)
+        {
+            ConfigManager::Trace(wxString::Format("Transition tick permille=%d",
+                                                  static_cast<int>(t * 1000.0)));
+        }
         if (m_photoPanel)
             m_photoPanel->SetTransition(m_transitionFrom, m_transitionTo, m_activeTransition, t);
         StartTimer(kTransitionTickMs);
@@ -403,7 +443,11 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
     StopTimer(); // cancel the video load watchdog
 
     if (!m_mediaCtrl)
+    {
+        m_state = State::PendingSkip;
+        StartTimer(kSkipDelayMs);
         return;
+    }
 
     try
     {
@@ -420,6 +464,13 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
             ConfigManager::Trace(wxString::Format("Video seek targetMs=%ld resultMs=%ld",
                                                   static_cast<long>(target),
                                                   static_cast<long>(pos)));
+        }
+
+        if (m_muteVideos)
+        {
+            bool muted = false;
+            try { muted = m_mediaCtrl->SetVolume(0.0); } catch (...) { }
+            ConfigManager::Trace(wxString("Video mute=") + (muted ? "ok" : "FAILED"));
         }
 
         const bool playing = m_mediaCtrl->Play();

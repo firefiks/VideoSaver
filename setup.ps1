@@ -87,9 +87,34 @@ cmake --version
 # 4. vcpkg
 # ---------------------------------------------------------------------------
 Write-Step "Checking vcpkg"
-if (-not (Test-Path "$VcpkgRoot\vcpkg.exe")) {
-    Write-Host "Cloning vcpkg to $VcpkgRoot ..."
-    git clone https://github.com/microsoft/vcpkg $VcpkgRoot
+$vcpkgExe = Join-Path $VcpkgRoot 'vcpkg.exe'
+$needBootstrap = -not (Test-Path $vcpkgExe)
+
+if (-not $needBootstrap) {
+    # An older vcpkg checkout may not contain the commit pinned by
+    # builtin-baseline in vcpkg.json; update it in that case so configure works.
+    $manifestPath = Join-Path $RepoRoot 'vcpkg.json'
+    if (Test-Path $manifestPath) {
+        $baseline = (Get-Content $manifestPath -Raw | ConvertFrom-Json).'builtin-baseline'
+        if ($baseline) {
+            & git -C $VcpkgRoot cat-file -e "${baseline}^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "vcpkg checkout lacks pinned baseline $baseline; updating vcpkg..."
+                git -C $VcpkgRoot fetch origin master
+                if ($LASTEXITCODE -ne 0) { throw "Could not update vcpkg (git fetch failed)." }
+                git -C $VcpkgRoot checkout -f FETCH_HEAD
+                if ($LASTEXITCODE -ne 0) { throw "Could not check out the updated vcpkg." }
+                $needBootstrap = $true
+            }
+        }
+    }
+}
+
+if ($needBootstrap) {
+    if (-not (Test-Path $VcpkgRoot)) {
+        Write-Host "Cloning vcpkg to $VcpkgRoot ..."
+        git clone https://github.com/microsoft/vcpkg $VcpkgRoot
+    }
     & "$VcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
 }
 

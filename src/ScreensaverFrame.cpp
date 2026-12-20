@@ -2,6 +2,7 @@
 
 #include <wx/app.h>
 #include <wx/cursor.h>
+#include <wx/log.h>
 #include <wx/mediactrl.h>
 #include <wx/sizer.h>
 
@@ -48,6 +49,9 @@ wxMediaCtrl* CreateMediaCtrl(wxWindow* parent, wxString& backendName)
                                   wxMEDIABACKEND_DIRECTSHOW };
     for (const wxString& backend : backends)
     {
+        // A missing backend is expected (we try the next one); don't let
+        // wxWidgets log it as a user-visible error dialog.
+        wxLogNull suppressLogs;
         wxMediaCtrl* ctrl = new wxMediaCtrl();
         if (ctrl->Create(parent, wxID_ANY, wxEmptyString,
                          wxDefaultPosition, wxDefaultSize,
@@ -86,8 +90,6 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
       m_mediaCtrl(nullptr),
       m_timer(this)
 {
-    FrameRegistry().push_back(this);
-
     ConfigManager::Trace(wxString::Format(
         "ScreensaverFrame ctor rect=(%d,%d %dx%d) items=%lu",
         screenRect.x, screenRect.y, screenRect.width, screenRect.height,
@@ -131,7 +133,11 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     m_controller->SetPhotoDelaySeconds(config.photoDelaySeconds);
     m_controller->SetVideoLengthSeconds(config.videoLengthSeconds);
     m_controller->SetTransitionType(config.transition);
+    m_controller->SetTransitionDurationMs(config.transitionDurationMs);
+    m_controller->SetPhotoSizing(config.photoSizing);
     m_controller->SetRandomVideoStart(config.randomVideoStart);
+    m_controller->SetRandomStartItem(config.randomStartItem);
+    m_controller->SetMuteVideos(config.muteVideos);
     m_controller->SetLoopVideo(false); // advance on finish
     m_controller->SetPlaylist(std::move(items));
 
@@ -159,6 +165,10 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
                                           GetClientSize().x, GetClientSize().y));
 
     m_controller->Start();
+
+    // Register only once construction succeeded, so a failed constructor can
+    // never leave a dangling pointer for CloseAll() to walk into.
+    FrameRegistry().push_back(this);
     ConfigManager::Trace("ScreensaverFrame ctor done");
 }
 
@@ -170,8 +180,15 @@ ScreensaverFrame::~ScreensaverFrame()
 
 void ScreensaverFrame::OnTimer(wxTimerEvent&)
 {
-    if (m_controller)
-        m_controller->OnTimerTick();
+    try
+    {
+        if (m_controller)
+            m_controller->OnTimerTick();
+    }
+    catch (...)
+    {
+        ConfigManager::Trace("ScreensaverFrame OnTimer exception");
+    }
 }
 
 void ScreensaverFrame::BindExitEvents(wxEvtHandler* source, ScreensaverFrame* frame)
@@ -258,6 +275,12 @@ void ScreensaverFrame::OnClose(wxCloseEvent& event)
     if (m_controller)
         m_controller->Stop();
     event.Skip(); // default: destroy the window
+
+    // If Windows (or a session shutdown) closed just this one frame, make sure
+    // the remaining monitors close too instead of leaving the app half-alive.
+    // Deferred so it runs after this frame's close event has finished.
+    if (wxTheApp)
+        wxTheApp->CallAfter([] { ScreensaverFrame::CloseAll(); });
 }
 
 } // namespace VideoSaver

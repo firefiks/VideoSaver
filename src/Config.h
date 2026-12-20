@@ -17,16 +17,28 @@ enum class TransitionType
     Random = 3  // pick Fade or Slide randomly each advance
 };
 
+// How a photo is fitted to the screen.
+enum class PhotoSizing
+{
+    Fill = 0, // fill the screen, cropping the overflowing edges ("cover")
+    Fit  = 1  // show the whole photo, with black bars where needed ("contain")
+};
+
 // Application configuration. Persisted as JSON in %APPDATA%\VideoSaver\config.json.
 struct Config
 {
-    std::vector<wxString> mediaFolders;  // folders to scan (recursively)
+    std::vector<wxString> mediaFolders;  // folders to scan
     int      photoDelaySeconds = 5;      // seconds to show each photo
-    bool     shuffle          = false;
+    bool     shuffle          = false;   // random playlist order
     bool     enableVideos     = true;
     int      videoLengthSeconds = 0;     // max seconds to play a video (0 = full video)
     TransitionType transition = TransitionType::Random;
+    int      transitionDurationMs = 700; // fade/slide animation length
     bool     randomVideoStart = true;    // start videos at a random position
+    bool     muteVideos       = false;   // play videos without sound
+    PhotoSizing photoSizing   = PhotoSizing::Fill;
+    bool     includeSubfolders = true;   // scan folders recursively
+    bool     randomStartItem  = true;    // start the playlist at a random item
 };
 
 class ConfigManager

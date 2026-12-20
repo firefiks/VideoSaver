@@ -10,6 +10,7 @@
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/image.h>
+#include <wx/log.h>
 #include <wx/mediactrl.h>
 #include <wx/sizer.h>
 #include <wx/stdpaths.h>
@@ -100,6 +101,16 @@ const wxChar* TransitionName(TransitionType type)
     return wxT("Unknown");
 }
 
+const wxChar* PhotoSizingName(PhotoSizing sizing)
+{
+    switch (sizing)
+    {
+    case PhotoSizing::Fill: return wxT("Fill (crop)");
+    case PhotoSizing::Fit: return wxT("Fit (whole photo)");
+    }
+    return wxT("Unknown");
+}
+
 bool WriteTextFile(const wxString& path, const wxString& text)
 {
     wxFile file(path, wxFile::write);
@@ -139,9 +150,22 @@ wxString BuildDiagnostics(const Config& cfg)
     out += "\n";
     out += "  random_video_start: ";
     out += cfg.randomVideoStart ? "true" : "false";
+    out += "\n";
+    out += "  mute_videos: ";
+    out += cfg.muteVideos ? "true" : "false";
+    out += "\n";
+    out += wxString::Format("  transition_duration_ms: %d\n", cfg.transitionDurationMs);
+    out += wxString::Format("  photo_sizing: %d (%s)\n",
+                            static_cast<int>(cfg.photoSizing),
+                            PhotoSizingName(cfg.photoSizing));
+    out += "  include_subfolders: ";
+    out += cfg.includeSubfolders ? "true" : "false";
+    out += "\n";
+    out += "  random_start_item: ";
+    out += cfg.randomStartItem ? "true" : "false";
     out += "\n\n";
 
-    out += "Media folders (scanned recursively):\n";
+    out += "Media folders:\n";
     if (cfg.mediaFolders.empty())
         out += "  (none configured)\n";
 
@@ -168,7 +192,8 @@ wxString BuildDiagnostics(const Config& cfg)
         std::vector<MediaItem> items;
         try
         {
-            MediaScanner::Scan(std::vector<wxString>{ folder }, true, items);
+            MediaScanner::Scan(std::vector<wxString>{ folder }, true, items,
+                               cfg.includeSubfolders);
         }
         catch (...)
         {
@@ -266,13 +291,18 @@ public:
         m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
         m_controller->SetVideoLengthSeconds(cfg.videoLengthSeconds);
         m_controller->SetTransitionType(cfg.transition);
+        m_controller->SetTransitionDurationMs(cfg.transitionDurationMs);
+        m_controller->SetPhotoSizing(cfg.photoSizing);
         m_controller->SetRandomVideoStart(cfg.randomVideoStart);
+        m_controller->SetRandomStartItem(cfg.randomStartItem);
+        m_controller->SetMuteVideos(cfg.muteVideos);
         m_controller->SetLoopVideo(false);
 
         Bind(wxEVT_TIMER, &PreviewWindow::OnTimer, this);
 
         std::vector<MediaItem> items;
-        MediaScanner::Scan(cfg.mediaFolders, videoUsable && cfg.enableVideos, items);
+        MediaScanner::Scan(cfg.mediaFolders, videoUsable && cfg.enableVideos, items,
+                           cfg.includeSubfolders);
 
         unsigned long photos = 0;
         unsigned long videos = 0;
@@ -308,8 +338,15 @@ public:
 private:
     void OnTimer(wxTimerEvent&)
     {
-        if (m_controller)
-            m_controller->OnTimerTick();
+        try
+        {
+            if (m_controller)
+                m_controller->OnTimerTick();
+        }
+        catch (...)
+        {
+            ConfigManager::Trace("PreviewWindow OnTimer exception");
+        }
     }
 
     PhotoPanel*  m_photoPanel;
@@ -319,6 +356,14 @@ private:
 };
 
 #endif // __WXMSW__
+
+// Screensavers must never show wxWidgets error/log dialogs. Route every
+// wxLog message into the void (our own diagnostics go to trace.txt directly).
+class SilentLogTarget : public wxLog
+{
+protected:
+    void DoLogTextAtLevel(wxLogLevel, const wxString&) override {}
+};
 
 } // namespace
 
@@ -354,6 +399,11 @@ private:
 
 bool VideoSaverApp::OnInit()
 {
+    // Suppress any wxWidgets log/error dialog (corrupt media, unavailable
+    // codec, etc.); faults still go to trace.txt below.
+    wxLog* previousLog = wxLog::SetActiveTarget(new SilentLogTarget());
+    delete previousLog;
+
     // Route hard faults (access violations etc.) to OnFatalException() instead
     // of the Windows "program has stopped working" dialog.
     wxHandleFatalExceptions();
@@ -404,15 +454,22 @@ bool VideoSaverApp::InitImpl()
     Config cfg;
     ConfigManager::Load(cfg);
     ConfigManager::Trace(wxString::Format(
-        "Config usable=%s folders=%lu delay=%d videos=%s videoLen=%d transition=%d shuffle=%s randomStart=%s",
+        "Config usable=%s folders=%lu delay=%d videos=%s videoLen=%d transition=%d "
+        "transitionMs=%d shuffle=%s randomStart=%s mute=%s sizing=%d recursive=%s "
+        "randomStartItem=%s",
         wxString(ConfigManager::IsUsable(cfg) ? "yes" : "no"),
         static_cast<unsigned long>(cfg.mediaFolders.size()),
         cfg.photoDelaySeconds,
         wxString(cfg.enableVideos ? "true" : "false"),
         cfg.videoLengthSeconds,
         static_cast<int>(cfg.transition),
+        cfg.transitionDurationMs,
         wxString(cfg.shuffle ? "true" : "false"),
-        wxString(cfg.randomVideoStart ? "true" : "false")));
+        wxString(cfg.randomVideoStart ? "true" : "false"),
+        wxString(cfg.muteVideos ? "true" : "false"),
+        static_cast<int>(cfg.photoSizing),
+        wxString(cfg.includeSubfolders ? "true" : "false"),
+        wxString(cfg.randomStartItem ? "true" : "false")));
 
     // /diag -> write a diagnostics report and exit.
     if (mode == Mode::Diagnose)
@@ -524,7 +581,8 @@ bool VideoSaverApp::InitImpl()
     std::vector<MediaItem> items;
     try
     {
-        MediaScanner::Scan(cfg.mediaFolders, cfg.enableVideos, items);
+        MediaScanner::Scan(cfg.mediaFolders, cfg.enableVideos, items,
+                           cfg.includeSubfolders);
     }
     catch (...)
     {

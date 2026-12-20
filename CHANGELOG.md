@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Fixed
+- **Reliability hardening**:
+  - Config saves are now **atomic** (write `config.json.tmp`, then replace) with
+    a direct-write fallback, so a crash mid-save cannot truncate the config.
+  - Loaded/saved settings are validated and clamped (delay 1–3600 s, video cap
+    0–3600 s, transition duration 100–5000 ms, valid enum values); the JSON
+    integer parser saturates instead of overflowing on absurd values.
+  - Folder scanning skips unreadable folders, (on Windows) directory
+    reparse points/junctions, and caps recursion depth, so junction loops or
+    permission errors cannot hang or abort the whole scan.
+  - If Windows closes one monitor's frame externally, the remaining frames now
+    close too instead of leaving the process half-alive.
+  - Fade frames are composed from the exact centered Fill/Fit view instead of
+    rescaling the whole source bitmap into the screen aspect ratio (previously
+    a cover-cropped photo visibly squashed during the crossfade).
+  - Transition progress trace lines are throttled (every 10th tick) to avoid
+    excessive disk writes.
+  - `setup.ps1` now detects an existing vcpkg checkout that lacks the pinned
+    `builtin-baseline` commit and updates/bootstrap it instead of failing at
+    CMake configure time.
 - **Videos never appeared in the Screen Saver Settings preview.** `/p` scanned
   photos only and never created a media control. The preview now hosts the same
   `PhotoPanel` + `wxMediaCtrl` slideshow as `/s` (videos, transitions, video
@@ -29,7 +48,7 @@
   Settings-provided HWND with `wxNativeContainerWindow`, creates a real child
   HWND inside it, and wraps that with `wxNativeWindow` hosting the
   `PhotoPanel`, instead of `SetParent`-ing a top-level `wxFrame` with rewritten
-  `GWL_STYLE`. (Still best-effort, photos only.)
+  `GWL_STYLE`. (Preview was photos-only at that point; it now plays videos too.)
 - **Crash on the first transition (first photo loads, then app dies).** The
   previous crossfade built a per-frame alpha-channel `wxBitmap` and drew it
   with `wxGraphicsContext::DrawBitmap`; that path is unstable in the Windows
@@ -68,6 +87,17 @@
   `wx/dirctrl.h`.
 
 ### Added
+- **New setup dialog settings** (also stored in `config.json`, with defaults
+  that preserve previous behavior):
+  - **Photo sizing**: `Fill` (cover, crop overflow — default) or `Fit`
+    (letterbox the whole photo).
+  - **Transition duration** (0.1–5.0 s; stored as `transition_duration_ms`,
+    default 700 ms) instead of a fixed 700 ms animation.
+  - **Include subfolders** toggle (default on/recursive).
+  - **Start playlist at a random item** toggle (default on).
+  - **Mute video sound** toggle (default off; applies volume 0 to WMP10
+    both before `Load()` and before `Play()`).
+  - **Restore Defaults** button resets all controls and folders to defaults.
 - **Startup trace** — every run writes `%APPDATA%\VideoSaver\trace.txt`
   (truncated on launch) with settings, playlist size, each state change
   (`ShowPhoto`, timer start, `Advance`, transition ticks, video load), paint
@@ -82,15 +112,17 @@
 
 ### Changed
 - Defaults: scan the user's **Pictures + Videos** folders **recursively**,
-  5 s photo delay, **Random** transitions, **random** video start position,
-  and a **random starting item** on every launch.
+  5 s photo delay, **Random** transitions (0.7 s), video audio on, **Fill**
+  photo sizing, **random** video start position, and a **random starting
+  item** on every launch. All new settings default to the previous behavior.
 - Config key renamed `media_folder` → `media_folders` (array). Existing configs
   reset to the defaults above.
 - Media folders are scanned once per launch and the resulting playlist is
   copied to each monitor (shuffled independently per monitor when enabled).
 
 ### Known issues
-- **`/p` preview thumbnail** (the small preview inside Windows Screen Saver
-  Settings) is best-effort via HWND reparenting and may render black/empty.
-  The fullscreen `/s` slideshow is unaffected.
-- `wxMediaCtrl` stretches video to fill (no cover-crop).
+- **`/p` preview thumbnail** is best-effort via a native child window and may
+  render empty if the host window rejects the media control; the fullscreen
+  `/s` slideshow is unaffected.
+- `wxMediaCtrl` stretches video to fill (no cover-crop); the photo sizing
+  setting applies to photos only.

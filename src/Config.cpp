@@ -16,6 +16,35 @@
 namespace VideoSaver
 {
 
+TransitionType TransitionFromInt(int value)
+{
+    switch (value)
+    {
+    case 0: return TransitionType::None;
+    case 1: return TransitionType::Fade;
+    case 2: return TransitionType::Slide;
+    case 3: return TransitionType::Random;
+    default: return TransitionType::Random;
+    }
+}
+
+int TransitionToInt(TransitionType type)
+{
+    return static_cast<int>(type);
+}
+
+PhotoSizing PhotoSizingFromInt(int value)
+{
+    return (value == static_cast<int>(PhotoSizing::Fit))
+        ? PhotoSizing::Fit
+        : PhotoSizing::Fill;
+}
+
+int PhotoSizingToInt(PhotoSizing sizing)
+{
+    return static_cast<int>(sizing);
+}
+
 namespace
 {
 
@@ -26,24 +55,6 @@ int ClampInt(int value, int minimum, int maximum)
     if (value > maximum)
         return maximum;
     return value;
-}
-
-// Keep values loaded from a hand-edited (or older) config inside the same
-// ranges the setup dialog offers. This prevents negative timer intervals and
-// invalid enum values from reaching the playback code.
-void NormalizeConfig(Config& cfg)
-{
-    cfg.photoDelaySeconds = ClampInt(cfg.photoDelaySeconds, 1, 3600);
-    cfg.videoLengthSeconds = ClampInt(cfg.videoLengthSeconds, 0, 3600);
-    cfg.transitionDurationMs = ClampInt(cfg.transitionDurationMs, 100, 5000);
-
-    const int transition = static_cast<int>(cfg.transition);
-    if (transition < 0 || transition > 3)
-        cfg.transition = TransitionType::Random;
-
-    const int sizing = static_cast<int>(cfg.photoSizing);
-    if (sizing < 0 || sizing > 1)
-        cfg.photoSizing = PhotoSizing::Fill;
 }
 
 // ---- Minimal JSON helpers (enough for our flat, single-level object) ----
@@ -284,7 +295,19 @@ wxString TraceStamp()
     return wxString::Format("[%s.%03d] ", now.Format("%H:%M:%S"), ms);
 }
 
-void WriteTraceLine(const wxString& line, bool reset)
+const char* LogLevelTag(LogLevel level)
+{
+    switch (level)
+    {
+    case LogLevel::Debug: return "DEBUG";
+    case LogLevel::Info:  return "INFO ";
+    case LogLevel::Warn:  return "WARN ";
+    case LogLevel::Error: return "ERROR";
+    }
+    return "INFO ";
+}
+
+void WriteTraceLine(const wxString& line, bool reset, LogLevel level)
 {
     try
     {
@@ -297,7 +320,9 @@ void WriteTraceLine(const wxString& line, bool reset)
         if (!file.IsOpened())
             return;
 
-        wxString full = reset ? line : TraceStamp() + line;
+        wxString full = reset ? line
+                              : TraceStamp() + " " + wxString::FromAscii(LogLevelTag(level)) +
+                                " " + line;
         full += "\n";
         const wxScopedCharBuffer utf8 = full.utf8_str();
         const size_t len = utf8.length();
@@ -341,6 +366,15 @@ std::vector<wxString> ConfigManager::DefaultFolders()
     return folders;
 }
 
+void ConfigManager::Validate(Config& cfg)
+{
+    cfg.photoDelaySeconds = ClampInt(cfg.photoDelaySeconds, 1, 3600);
+    cfg.videoLengthSeconds = ClampInt(cfg.videoLengthSeconds, 0, 3600);
+    cfg.transitionDurationMs = ClampInt(cfg.transitionDurationMs, 100, 5000);
+    cfg.transition = TransitionFromInt(static_cast<int>(cfg.transition));
+    cfg.photoSizing = PhotoSizingFromInt(static_cast<int>(cfg.photoSizing));
+}
+
 bool ConfigManager::Load(Config& cfg)
 {
     cfg = Config();
@@ -370,7 +404,7 @@ bool ConfigManager::Load(Config& cfg)
 
     int transition = static_cast<int>(cfg.transition);
     if (ExtractInt(json, "transition", transition))
-        cfg.transition = static_cast<TransitionType>(transition);
+        cfg.transition = TransitionFromInt(transition);
 
     int videoLen = 0;
     if (ExtractInt(json, "video_length_seconds", videoLen))
@@ -387,14 +421,14 @@ bool ConfigManager::Load(Config& cfg)
 
     int sizing = static_cast<int>(cfg.photoSizing);
     if (ExtractInt(json, "photo_sizing", sizing))
-        cfg.photoSizing = static_cast<PhotoSizing>(sizing);
+        cfg.photoSizing = PhotoSizingFromInt(sizing);
 
     if (ExtractBool(json, "include_subfolders", b))
         cfg.includeSubfolders = b;
     if (ExtractBool(json, "random_start_item", b))
         cfg.randomStartItem = b;
 
-    NormalizeConfig(cfg);
+    Validate(cfg);
     return true;
 }
 
@@ -407,7 +441,7 @@ bool ConfigManager::Save(const Config& cfg)
     // Never persist out-of-range values, even if a caller constructed them
     // manually. This keeps a future Load() (and the playback timers) sane.
     Config normalized = cfg;
-    NormalizeConfig(normalized);
+    Validate(normalized);
 
     wxString json;
     json += "{\n";
@@ -435,7 +469,7 @@ bool ConfigManager::Save(const Config& cfg)
     json += wxString::Format("%d", normalized.videoLengthSeconds);
     json += ",\n";
     json += "  \"transition\": ";
-    json += wxString::Format("%d", static_cast<int>(normalized.transition));
+    json += wxString::Format("%d", TransitionToInt(normalized.transition));
     json += ",\n";
     json += "  \"transition_duration_ms\": ";
     json += wxString::Format("%d", normalized.transitionDurationMs);
@@ -447,7 +481,7 @@ bool ConfigManager::Save(const Config& cfg)
     json += normalized.muteVideos ? "true" : "false";
     json += ",\n";
     json += "  \"photo_sizing\": ";
-    json += wxString::Format("%d", static_cast<int>(normalized.photoSizing));
+    json += wxString::Format("%d", PhotoSizingToInt(normalized.photoSizing));
     json += ",\n";
     json += "  \"include_subfolders\": ";
     json += normalized.includeSubfolders ? "true" : "false";
@@ -485,12 +519,17 @@ bool ConfigManager::IsUsable(const Config& cfg)
 
 void ConfigManager::Trace(const wxString& message)
 {
-    WriteTraceLine(message, false);
+    WriteTraceLine(message, false, LogLevel::Info);
+}
+
+void ConfigManager::Trace(LogLevel level, const wxString& message)
+{
+    WriteTraceLine(message, false, level);
 }
 
 void ConfigManager::TraceReset(const wxString& header)
 {
-    WriteTraceLine(TraceStamp() + header, true);
+    WriteTraceLine(TraceStamp() + header, true, LogLevel::Info);
 }
 
 } // namespace VideoSaver

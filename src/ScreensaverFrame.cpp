@@ -15,6 +15,7 @@
 #include "MediaScanner.h"
 #include "PhotoPanel.h"
 #include "SlideshowController.h"
+#include "WxMediaPlayer.h"
 
 // Static MSW build: wxMediaCtrl backends live in their own object files and are
 // otherwise discarded by the linker. Force-link them (same as the official
@@ -112,7 +113,10 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
                          (mediaUsable ? "yes" : "no") + " backend=" +
                          backendLabel);
     if (mediaUsable)
+    {
+        m_videoPlayer = std::make_unique<WxMediaPlayer>(m_mediaCtrl);
         m_mediaCtrl->Hide();
+    }
 
     wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(m_photoPanel, 1, wxEXPAND);
@@ -120,17 +124,11 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
         sizer->Add(m_mediaCtrl, 1, wxEXPAND);
     SetSizer(sizer);
 
-    // Each monitor gets its own copy of the playlist, independently shuffled
-    // so the displays do not have to stay in lockstep.
-    if (config.shuffle && items.size() > 1)
-    {
-        std::random_device rd;
-        std::mt19937 g(rd());
-        std::shuffle(items.begin(), items.end(), g);
-    }
-
+    // Each monitor gets its own controller, hence its own Playlist with its own
+    // RNG, so the displays shuffle independently.
     m_controller = std::make_unique<SlideshowController>(
-        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr, &m_timer);
+        m_photoPanel, mediaUsable ? m_mediaCtrl : nullptr, m_videoPlayer.get(), &m_timer);
+    m_controller->SetShuffle(config.shuffle);
     m_controller->SetPhotoDelaySeconds(config.photoDelaySeconds);
     m_controller->SetVideoLengthSeconds(config.videoLengthSeconds);
     m_controller->SetTransitionType(config.transition);

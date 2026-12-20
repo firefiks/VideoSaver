@@ -255,15 +255,8 @@ void SetupDialog::OnSave(wxCommandEvent&)
     m_config.photoDelaySeconds = m_delaySpin->GetValue();
     m_config.videoLengthSeconds = m_videoLenSpin->GetValue();
 
-    int sizingSel = m_photoSizingChoice->GetSelection();
-    m_config.photoSizing = (sizingSel == static_cast<int>(PhotoSizing::Fit))
-        ? PhotoSizing::Fit
-        : PhotoSizing::Fill;
-
-    int transitionSel = m_transitionChoice->GetSelection();
-    if (transitionSel < 0 || transitionSel > 3)
-        transitionSel = static_cast<int>(TransitionType::Random);
-    m_config.transition = static_cast<TransitionType>(transitionSel);
+    m_config.photoSizing = PhotoSizingFromInt(m_photoSizingChoice->GetSelection());
+    m_config.transition = TransitionFromInt(m_transitionChoice->GetSelection());
 
     int durationMs = static_cast<int>(m_transitionDurationSpin->GetValue() * 1000.0 + 0.5);
     if (durationMs < 100)
@@ -278,6 +271,9 @@ void SetupDialog::OnSave(wxCommandEvent&)
     m_config.randomStartItem = m_randomStartItemCheck->GetValue();
     m_config.muteVideos = m_muteCheck->GetValue();
     m_config.includeSubfolders = m_recursiveCheck->GetValue();
+
+    // One validation pass instead of duplicating each clamp in the dialog.
+    ConfigManager::Validate(m_config);
 
     // Warn when the selected folders contain no supported media; otherwise the
     // screensaver would show nothing at all.

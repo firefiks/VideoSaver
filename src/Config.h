@@ -24,6 +24,14 @@ enum class PhotoSizing
     Fit  = 1  // show the whole photo, with black bars where needed ("contain")
 };
 
+// Enum <-> JSON mapping, kept in one place so the stored integer values are
+// never scattered across load/save/setup code. Out-of-range integers map to
+// the documented defaults.
+TransitionType TransitionFromInt(int value);
+int TransitionToInt(TransitionType type);
+PhotoSizing PhotoSizingFromInt(int value);
+int PhotoSizingToInt(PhotoSizing sizing);
+
 // Application configuration. Persisted as JSON in %APPDATA%\VideoSaver\config.json.
 struct Config
 {
@@ -39,6 +47,16 @@ struct Config
     PhotoSizing photoSizing   = PhotoSizing::Fill;
     bool     includeSubfolders = true;   // scan folders recursively
     bool     randomStartItem  = true;    // start the playlist at a random item
+};
+
+// Trace severity. Debug lines are chatty (per-frame animation progress);
+// Info/Warn/Error mark meaningful state changes and failures.
+enum class LogLevel
+{
+    Debug,
+    Info,
+    Warn,
+    Error
 };
 
 class ConfigManager
@@ -62,12 +80,17 @@ public:
     // Returns true on success.
     static bool Save(const Config& cfg);
 
+    // Clamp every field to the ranges the setup dialog offers, and map invalid
+    // enum integers to their defaults. Called by Load() and Save().
+    static void Validate(Config& cfg);
+
     // True if at least one configured media folder exists.
     static bool IsUsable(const Config& cfg);
 
     // Diagnostics trace written to %APPDATA%\VideoSaver\trace.txt. Never
     // throws; failures to write are silently ignored.
-    static void Trace(const wxString& message);
+    static void Trace(const wxString& message);           // Info by default
+    static void Trace(LogLevel level, const wxString& message);
     static void TraceReset(const wxString& header);
 };
 

@@ -12,6 +12,7 @@
 
 #include "Config.h"
 #include "MediaScanner.h"
+#include "VideoPlayer.h"
 
 class wxMediaCtrl;
 
@@ -53,6 +54,7 @@ private:
 
     PhotoPanel*  m_photoPanel;
     wxMediaCtrl* m_mediaCtrl;
+    std::unique_ptr<IVideoPlayer> m_videoPlayer; // declared before m_controller
     wxTimer      m_timer;       // must outlive m_controller and be a window-owned timer
     std::unique_ptr<SlideshowController> m_controller;
 

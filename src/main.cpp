@@ -30,6 +30,7 @@
 #include "ScreensaverFrame.h"
 #include "SetupDialog.h"
 #include "SlideshowController.h"
+#include "WxMediaPlayer.h"
 
 #ifdef __WXMSW__
     #include <windows.h>
@@ -235,7 +236,7 @@ wxString BuildDiagnostics(const Config& cfg)
     {
         out += "  [";
         out += (all[i].type == MediaType::Photo) ? "photo" : "video";
-        out += "] " + all[i].path + "\n";
+        out += "] " + wxString::FromUTF8(all[i].path) + "\n";
     }
     if (all.size() > maxList)
     {
@@ -283,7 +284,10 @@ public:
         m_mediaCtrl = CreateMediaCtrl(this, backend);
         const bool videoUsable = (m_mediaCtrl != nullptr);
         if (videoUsable)
+        {
+            m_videoPlayer = std::make_unique<WxMediaPlayer>(m_mediaCtrl);
             m_mediaCtrl->Hide();
+        }
 
         wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
         sizer->Add(m_photoPanel, 1, wxEXPAND);
@@ -292,7 +296,8 @@ public:
         SetSizer(sizer);
 
         m_controller = std::make_unique<SlideshowController>(
-            m_photoPanel, videoUsable ? m_mediaCtrl : nullptr, &m_timer);
+            m_photoPanel, videoUsable ? m_mediaCtrl : nullptr, m_videoPlayer.get(), &m_timer);
+        m_controller->SetShuffle(cfg.shuffle);
         m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
         m_controller->SetVideoLengthSeconds(cfg.videoLengthSeconds);
         m_controller->SetTransitionType(cfg.transition);
@@ -319,12 +324,6 @@ public:
                 ++videos;
         }
 
-        if (cfg.shuffle && items.size() > 1)
-        {
-            std::random_device rd;
-            std::mt19937 g(rd());
-            std::shuffle(items.begin(), items.end(), g);
-        }
         const unsigned long itemCount = static_cast<unsigned long>(items.size());
         m_controller->SetPlaylist(std::move(items));
 
@@ -356,6 +355,7 @@ private:
 
     PhotoPanel*  m_photoPanel;
     wxMediaCtrl* m_mediaCtrl;
+    std::unique_ptr<IVideoPlayer> m_videoPlayer; // declared before m_controller
     wxTimer      m_timer;
     std::unique_ptr<SlideshowController> m_controller;
 };

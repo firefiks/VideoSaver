@@ -5,20 +5,10 @@
 
 #include <vector>
 
+#include "MediaItem.h"
+
 namespace VideoSaver
 {
-
-enum class MediaType
-{
-    Photo,
-    Video
-};
-
-struct MediaItem
-{
-    wxString  path;
-    MediaType type;
-};
 
 class MediaScanner
 {

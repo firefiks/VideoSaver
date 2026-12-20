@@ -124,8 +124,24 @@
   first 50 media paths, then shows a message with the path.
 - **Video load watchdog** (10 s) so an unsupported/unplayable video cannot
   freeze the slideshow.
+- **Pure-C++ `Playlist`** owns the item list, shuffle, random start and
+  no-repeat-per-cycle ordering (a fresh cycle is reshuffled only after every
+  item has played, and the first item of a new cycle never repeats the last of
+  the old one). It has no wxWidgets dependency.
+- **`IVideoPlayer` interface** (`Load`/`Play`/`Stop`/`Seek`/`Length`/
+  `SetVolume` plus loaded/finished callbacks) decouples the slideshow from
+  `wxMediaCtrl`; `WxMediaPlayer` is the current implementation, so a Media
+  Foundation/libmpv backend can be added without touching the controller.
+- **`test_core` unit tests** for `Config::Validate` + enum mapping, `Playlist`
+  ordering, and `MediaScanner` (temp directory), run via `ctest`.
 
 ### Changed
+- **`MediaItem` is now wx-free.** `MediaItem.path` is a UTF-8 `std::string`
+  (with `MediaType`/`MediaItem` in `MediaItem.h`), converted to/from `wxString`
+  only at the UI boundary.
+- **Config validation is centralized.** All clamping and enum↔JSON mapping live
+  in `ConfigManager::Validate` and `TransitionFromInt`/`PhotoSizingFromInt`
+  (single mapping point), used by load, save and the setup dialog.
 - **Build identity is now recorded.** Every run writes the version, git commit,
   build time, executable path, size and last-modified time to `trace.txt` and
   `diagnostics.txt`, and the Windows binary carries a `VERSIONINFO` resource

@@ -54,9 +54,11 @@ add_executable(VideoSaver WIN32
     src/Config.cpp
     src/MediaScanner.cpp
     src/PhotoPanel.cpp
+    src/Playlist.cpp
     src/SlideshowController.cpp
     src/ScreensaverFrame.cpp
     src/SetupDialog.cpp
+    src/WxMediaPlayer.cpp
 )
 
 # Windows VERSIONINFO resource so Explorer/Properties shows the version.
@@ -84,3 +86,22 @@ target_link_libraries(VideoSaver PRIVATE
     wx::adv
     wx::media
 )
+
+# Pure-C++ unit tests (Config::Validate + enum mapping, Playlist, MediaScanner).
+enable_testing()
+
+add_executable(test_core
+    src/test_core.cpp
+    src/Config.cpp
+    src/MediaScanner.cpp
+    src/Playlist.cpp
+)
+target_include_directories(test_core PRIVATE src)
+target_compile_definitions(test_core PRIVATE
+    NOMINMAX
+    UNICODE
+    _UNICODE
+)
+target_link_libraries(test_core PRIVATE wx::base)
+
+add_test(NAME core COMMAND test_core)

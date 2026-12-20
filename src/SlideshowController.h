@@ -9,10 +9,10 @@
 #include <vector>
 
 #include "Config.h"
-#include "MediaScanner.h"
+#include "MediaItem.h"
+#include "Playlist.h"
+#include "VideoPlayer.h"
 
-class wxMediaCtrl;
-class wxMediaEvent;
 class wxTimer;
 class wxWindow;
 
@@ -21,9 +21,9 @@ namespace VideoSaver
 
 class PhotoPanel;
 
-// Drives a playlist of photos and videos on a single display: photos advance
-// on a timer (with an optional transition), videos play via wxMediaCtrl and
-// advance on completion (or after a configurable length cap).
+// Conducts a playlist of photos and videos on a single display. It owns the
+// item state machine and animation timing, delegates ordering to Playlist, and
+// drives video through IVideoPlayer (never touching wxMediaCtrl directly).
 //
 // The timer is owned by the window (frame), not by this handler: wxTimer
 // delivers its event to its owner, and a handler bound on the wxTimer object
@@ -31,12 +31,14 @@ class PhotoPanel;
 class SlideshowController : public wxEvtHandler
 {
 public:
-    // mediaCtrl and timer may be null in degenerate cases (e.g. a photo-only
-    // preview), and the controller degrades gracefully.
-    SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl,
-                        wxTimer* timer);
+    // mediaWindow (for show/hide/layout), video, and timer may be null in
+    // degenerate cases (e.g. a photo-only preview); the controller degrades.
+    SlideshowController(PhotoPanel* photoPanel, wxWindow* mediaWindow,
+                        IVideoPlayer* video, wxTimer* timer);
+    ~SlideshowController() override;
 
     void SetPlaylist(std::vector<MediaItem> items);
+    void SetShuffle(bool enabled);
     void SetPhotoDelaySeconds(int seconds);
     void SetVideoLengthSeconds(int seconds);   // 0 = play full video
     void SetTransitionType(TransitionType type);
@@ -47,7 +49,7 @@ public:
     void SetMuteVideos(bool enabled);
     void SetLoopVideo(bool loop);
 
-    // Begin playback from a random item.
+    // Begin playback (from a random item when enabled).
     void Start();
 
     // Stop playback and timers.
@@ -75,28 +77,26 @@ private:
     void ShowVideo();
     void EnterPhotoShowing();
     void Advance();
-    void BeginTransition(size_t targetIndex, TransitionType type);
+    void BeginTransition(const MediaItem& target, TransitionType type);
     void OnTransitionTick();
     void LayoutParent();
+    void OnMediaLoaded();
+    void OnMediaFinished();
 
     void StartTimer(int milliseconds, bool oneShot = true);
     void StopTimer();
 
-    void OnMediaLoaded(wxMediaEvent& event);
-    void OnMediaFinished(wxMediaEvent& event);
+    PhotoPanel*   m_photoPanel;
+    wxWindow*     m_mediaWindow; // video surface (show/hide/layout only)
+    IVideoPlayer* m_video;       // media backend
+    wxTimer*      m_timer;
 
-    PhotoPanel*  m_photoPanel;
-    wxMediaCtrl* m_mediaCtrl;
-    wxTimer*     m_timer;
-
-    std::vector<MediaItem> m_items;
-    size_t m_index = 0;
+    Playlist m_playlist;
 
     int  m_photoDelaySeconds = 5;
     int  m_videoLengthSeconds = 0;
     int  m_transitionDurationMs = 700;
     bool m_randomVideoStart = false;
-    bool m_randomStartItem = true;
     bool m_muteVideos = false;
     bool m_loopVideo = false;
     TransitionType m_transitionType = TransitionType::None;
@@ -108,7 +108,6 @@ private:
     wxBitmap m_transitionFrom;
     wxBitmap m_transitionTo;
     wxImage  m_transitionToSource; // decoded target, reused for the final draw
-    size_t   m_transitionTargetIndex = 0;
     int      m_transitionElapsedMs = 0;
     TransitionType m_activeTransition = TransitionType::None;
     wxStopWatch m_transitionClock; // monotonic, so a late tick doesn't drift

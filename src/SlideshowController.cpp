@@ -1,7 +1,5 @@
 #include "SlideshowController.h"
 
-#include <wx/filefn.h>
-#include <wx/mediactrl.h>
 #include <wx/timer.h>
 #include <wx/window.h>
 
@@ -42,32 +40,54 @@ namespace
         default: return "?";
         }
     }
+
+    wxString MediaPath(const MediaItem& item)
+    {
+        return wxString::FromUTF8(item.path);
+    }
 }
 
-SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxMediaCtrl* mediaCtrl,
-                                         wxTimer* timer)
+SlideshowController::SlideshowController(PhotoPanel* photoPanel, wxWindow* mediaWindow,
+                                         IVideoPlayer* video, wxTimer* timer)
     : m_photoPanel(photoPanel),
-      m_mediaCtrl(mediaCtrl),
+      m_mediaWindow(mediaWindow),
+      m_video(video),
       m_timer(timer)
 {
     ConfigManager::Trace(wxString("Controller ctor photoPanel=") +
-                         (photoPanel ? "yes" : "no") + " mediaCtrl=" +
-                         (mediaCtrl ? "yes" : "no") + " timer=" +
+                         (photoPanel ? "yes" : "no") + " mediaWindow=" +
+                         (mediaWindow ? "yes" : "no") + " video=" +
+                         (video ? "yes" : "no") + " timer=" +
                          (timer ? "yes" : "no"));
 
-    if (m_mediaCtrl)
+    if (m_video)
     {
-        m_mediaCtrl->Bind(wxEVT_MEDIA_LOADED, &SlideshowController::OnMediaLoaded, this);
-        m_mediaCtrl->Bind(wxEVT_MEDIA_FINISHED, &SlideshowController::OnMediaFinished, this);
+        m_video->SetOnLoaded([this] { OnMediaLoaded(); });
+        m_video->SetOnFinished([this] { OnMediaFinished(); });
+    }
+}
+
+SlideshowController::~SlideshowController()
+{
+    // Clear the callbacks so a late media event can't call into a destroyed
+    // controller. The video player outlives the controller.
+    if (m_video)
+    {
+        m_video->SetOnLoaded(IVideoPlayer::Callback());
+        m_video->SetOnFinished(IVideoPlayer::Callback());
     }
 }
 
 void SlideshowController::SetPlaylist(std::vector<MediaItem> items)
 {
-    m_items = std::move(items);
-    m_index = 0;
+    m_playlist.SetItems(std::move(items));
     ConfigManager::Trace(wxString::Format("SetPlaylist items=%lu",
-                                          static_cast<unsigned long>(m_items.size())));
+                                          static_cast<unsigned long>(m_playlist.Size())));
+}
+
+void SlideshowController::SetShuffle(bool enabled)
+{
+    m_playlist.SetShuffle(enabled);
 }
 
 void SlideshowController::SetPhotoDelaySeconds(int seconds)
@@ -108,7 +128,7 @@ void SlideshowController::SetRandomVideoStart(bool enabled)
 
 void SlideshowController::SetRandomStartItem(bool enabled)
 {
-    m_randomStartItem = enabled;
+    m_playlist.SetRandomStart(enabled);
 }
 
 void SlideshowController::SetMuteVideos(bool enabled)
@@ -144,23 +164,18 @@ void SlideshowController::StopTimer()
 
 void SlideshowController::Start()
 {
-    if (m_items.empty())
+    if (m_playlist.Empty())
     {
         ConfigManager::Trace("Controller::Start EMPTY playlist");
         return;
     }
 
-    // Optionally start at a random item so the screensaver doesn't always open
-    // with the same file. With "random start item" disabled, begin at index 0.
-    m_index = (m_randomStartItem && m_items.size() > 1)
-        ? static_cast<size_t>(RandomUInt64() % m_items.size())
-        : 0;
+    m_playlist.Reset();
 
     ConfigManager::Trace(wxString::Format(
-        "Controller::Start items=%lu randomIndex=%lu randomStart=%s",
-        static_cast<unsigned long>(m_items.size()),
-        static_cast<unsigned long>(m_index),
-        wxString(m_randomStartItem ? "true" : "false")));
+        "Controller::Start items=%lu position=%lu",
+        static_cast<unsigned long>(m_playlist.Size()),
+        static_cast<unsigned long>(m_playlist.Position())));
     ShowCurrent();
 }
 
@@ -170,11 +185,10 @@ void SlideshowController::Stop()
     m_state = State::Stopped;
     m_transitionToSource = wxImage();
     ConfigManager::Trace("Controller::Stop");
-    if (m_mediaCtrl)
-    {
-        try { m_mediaCtrl->Stop(); } catch (...) { }
-        m_mediaCtrl->Hide();
-    }
+    if (m_video)
+        m_video->Stop();
+    if (m_mediaWindow)
+        m_mediaWindow->Hide();
 }
 
 void SlideshowController::Next()
@@ -186,19 +200,20 @@ void SlideshowController::ShowCurrent()
 {
     StopTimer();
 
-    if (m_items.empty())
+    if (m_playlist.Empty())
     {
         m_state = State::Stopped;
         return;
     }
 
-    ConfigManager::Trace("ShowCurrent idx=" +
-                         wxString::Format("%lu", static_cast<unsigned long>(m_index)) +
+    const MediaItem& item = m_playlist.Current();
+    ConfigManager::Trace("ShowCurrent pos=" +
+                         wxString::Format("%lu", static_cast<unsigned long>(m_playlist.Position())) +
                          " type=" +
-                         (m_items[m_index].type == MediaType::Photo ? "photo" : "video") +
-                         " path=" + m_items[m_index].path);
+                         (item.type == MediaType::Photo ? "photo" : "video") +
+                         " path=" + MediaPath(item));
 
-    if (m_items[m_index].type == MediaType::Photo)
+    if (item.type == MediaType::Photo)
         ShowPhoto();
     else
         ShowVideo();
@@ -208,15 +223,12 @@ void SlideshowController::ShowPhoto()
 {
     // Leaving a video: stop the media control. When the video length cap
     // fires the control would otherwise keep playing (audio) while hidden.
-    if (m_mediaCtrl &&
-        (m_state == State::VideoLoading || m_state == State::VideoPlaying))
-    {
-        try { m_mediaCtrl->Stop(); } catch (...) { }
-    }
+    if (m_video && (m_state == State::VideoLoading || m_state == State::VideoPlaying))
+        m_video->Stop();
     // Hide it before laying out the photo panel, so the panel gets the full
     // frame size (otherwise both share the vertical sizer for a moment).
-    if (m_mediaCtrl)
-        m_mediaCtrl->Hide();
+    if (m_mediaWindow)
+        m_mediaWindow->Hide();
 
     bool shown = true;
     if (m_photoPanel)
@@ -225,7 +237,7 @@ void SlideshowController::ShowPhoto()
         // Lay the panel out first so the image is scaled to its real size, not
         // the stale size it had while hidden (which would look stretched).
         LayoutParent();
-        shown = m_photoPanel->SetImage(m_items[m_index].path);
+        shown = m_photoPanel->SetImage(MediaPath(m_playlist.Current()));
     }
 
     ConfigManager::Trace(wxString("ShowPhoto SetImage=") + (shown ? "ok" : "FAILED"));
@@ -244,8 +256,8 @@ void SlideshowController::ShowPhoto()
 
 void SlideshowController::EnterPhotoShowing()
 {
-    if (m_mediaCtrl)
-        m_mediaCtrl->Hide();
+    if (m_mediaWindow)
+        m_mediaWindow->Hide();
 
     LayoutParent();
 
@@ -261,38 +273,27 @@ void SlideshowController::ShowVideo()
     if (m_photoPanel)
         m_photoPanel->Hide();
 
-    if (m_mediaCtrl)
+    if (m_video && m_mediaWindow)
     {
         // Stop a previously playing video before loading the next one.
         if (m_state == State::VideoLoading || m_state == State::VideoPlaying)
-        {
-            try { m_mediaCtrl->Stop(); } catch (...) { }
-        }
+            m_video->Stop();
 
-        m_mediaCtrl->Show();
+        m_mediaWindow->Show();
         LayoutParent();
 
         // Apply the mute setting before Load(): the WMP10 backend may start
-        // the stream briefly while opening it, before wxEVT_MEDIA_LOADED.
+        // the stream briefly while opening it, before the loaded notification.
         if (m_muteVideos)
-        {
-            try { m_mediaCtrl->SetVolume(0.0); } catch (...) { }
-        }
+            m_video->SetVolume(0.0);
 
         m_state = State::VideoLoading;
 
-        bool loaded = false;
-        try
-        {
-            loaded = m_mediaCtrl->Load(m_items[m_index].path);
-        }
-        catch (...)
-        {
-            loaded = false;
-        }
+        const std::string path = m_playlist.Current().path;
+        bool loaded = m_video->Load(path);
 
         ConfigManager::Trace(wxString("ShowVideo Load=") + (loaded ? "ok" : "FAILED") +
-                             " path=" + m_items[m_index].path);
+                             " path=" + wxString::FromUTF8(path));
 
         if (!loaded)
         {
@@ -302,9 +303,10 @@ void SlideshowController::ShowVideo()
         }
         else if (m_state == State::VideoLoading)
         {
-            // Some backends accept Load() but never deliver wxEVT_MEDIA_LOADED
-            // (e.g. unsupported codecs); don't hang on them. (If LOADED fired
-            // synchronously during Load() we're already VideoPlaying.)
+            // Some backends accept Load() but never deliver the loaded
+            // notification (e.g. unsupported codecs); don't hang on them. (If
+            // LOADED fired synchronously during Load() we're already
+            // VideoPlaying.)
             StartTimer(kVideoLoadTimeoutMs);
         }
     }
@@ -319,14 +321,15 @@ void SlideshowController::ShowVideo()
 
 void SlideshowController::Advance()
 {
-    if (m_items.empty())
+    if (m_playlist.Empty())
         return;
 
     StopTimer();
 
-    const size_t nextIndex = (m_index + 1) % m_items.size();
-    const bool fromPhoto = m_items[m_index].type == MediaType::Photo;
-    const bool toPhoto = m_items[nextIndex].type == MediaType::Photo;
+    const MediaItem& current = m_playlist.Current();
+    const MediaItem& next = m_playlist.PeekNext();
+    const bool fromPhoto = current.type == MediaType::Photo;
+    const bool toPhoto = next.type == MediaType::Photo;
 
     TransitionType type = m_transitionType;
     if (type == TransitionType::Random)
@@ -336,33 +339,33 @@ void SlideshowController::Advance()
     }
 
     ConfigManager::Trace(wxString::Format("Advance from=%lu next=%lu type=%d",
-                                          static_cast<unsigned long>(m_index),
-                                          static_cast<unsigned long>(nextIndex),
+                                          static_cast<unsigned long>(m_playlist.Position()),
+                                          static_cast<unsigned long>((m_playlist.Position() + 1) % m_playlist.Size()),
                                           static_cast<int>(type)));
 
     if (fromPhoto && toPhoto && type != TransitionType::None &&
-        nextIndex != m_index && m_photoPanel)
+        m_playlist.Size() > 1 && m_photoPanel)
     {
-        BeginTransition(nextIndex, type);
+        m_playlist.Advance();
+        BeginTransition(next, type);
     }
     else
     {
-        m_index = nextIndex;
+        m_playlist.Advance();
         ShowCurrent();
     }
 }
 
-void SlideshowController::BeginTransition(size_t targetIndex, TransitionType type)
+void SlideshowController::BeginTransition(const MediaItem& target, TransitionType type)
 {
     ConfigManager::Trace("BeginTransition start");
 
     m_activeTransition = type;
-    m_transitionTargetIndex = targetIndex;
     m_transitionElapsedMs = 0;
     m_transitionClock.Start();
 
     m_transitionFrom = m_photoPanel->GetBitmap();
-    m_transitionToSource = m_photoPanel->LoadImage(m_items[targetIndex].path);
+    m_transitionToSource = m_photoPanel->LoadImage(MediaPath(target));
     m_transitionTo = m_photoPanel->MakeScaledBitmap(m_transitionToSource);
 
     if (!m_transitionFrom.IsOk() || !m_transitionTo.IsOk())
@@ -370,7 +373,6 @@ void SlideshowController::BeginTransition(size_t targetIndex, TransitionType typ
         ConfigManager::Trace("BeginTransition missing bitmap; instant switch");
         m_transitionToSource = wxImage();
         // Could not prepare either bitmap; fall back to an instant switch.
-        m_index = targetIndex;
         ShowCurrent();
         return;
     }
@@ -394,7 +396,6 @@ void SlideshowController::OnTransitionTick()
     if (t >= 1.0)
     {
         ConfigManager::Trace("Transition done");
-        m_index = m_transitionTargetIndex;
         if (m_photoPanel)
         {
             // Re-scale the retained target source at the current size: exact
@@ -426,8 +427,8 @@ void SlideshowController::LayoutParent()
     wxWindow* parent = nullptr;
     if (m_photoPanel && m_photoPanel->GetParent())
         parent = m_photoPanel->GetParent();
-    else if (m_mediaCtrl && m_mediaCtrl->GetParent())
-        parent = m_mediaCtrl->GetParent();
+    else if (m_mediaWindow && m_mediaWindow->GetParent())
+        parent = m_mediaWindow->GetParent();
 
     if (parent)
         parent->Layout();
@@ -449,7 +450,7 @@ void SlideshowController::OnTimerTick()
     }
 }
 
-void SlideshowController::OnMediaLoaded(wxMediaEvent&)
+void SlideshowController::OnMediaLoaded()
 {
     ConfigManager::Trace(wxString("OnMediaLoaded state=") +
                          StateName(static_cast<int>(m_state)));
@@ -464,7 +465,7 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 
     StopTimer(); // cancel the video load watchdog
 
-    if (!m_mediaCtrl)
+    if (!m_video)
     {
         m_state = State::PendingSkip;
         StartTimer(kSkipDelayMs);
@@ -473,29 +474,25 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
 
     try
     {
-        const wxFileOffset len = m_mediaCtrl->Length();
+        const std::int64_t len = m_video->Length();
         ConfigManager::Trace(wxString::Format("Video loaded durationMs=%ld randomStart=%s",
                                               static_cast<long>(len),
                                               wxString(m_randomVideoStart ? "true" : "false")));
 
         if (m_randomVideoStart && len > 1)
         {
-            const wxFileOffset target = static_cast<wxFileOffset>(
+            const std::int64_t target = static_cast<std::int64_t>(
                 RandomUInt64() % static_cast<std::uint64_t>(len));
-            const wxFileOffset pos = m_mediaCtrl->Seek(target);
+            const std::int64_t pos = m_video->Seek(target);
             ConfigManager::Trace(wxString::Format("Video seek targetMs=%ld resultMs=%ld",
                                                   static_cast<long>(target),
                                                   static_cast<long>(pos)));
         }
 
         if (m_muteVideos)
-        {
-            bool muted = false;
-            try { muted = m_mediaCtrl->SetVolume(0.0); } catch (...) { }
-            ConfigManager::Trace(wxString("Video mute=") + (muted ? "ok" : "FAILED"));
-        }
+            m_video->SetVolume(0.0);
 
-        const bool playing = m_mediaCtrl->Play();
+        const bool playing = m_video->Play();
         ConfigManager::Trace(wxString("Video Play=") + (playing ? "ok" : "FAILED"));
         if (!playing)
         {
@@ -518,11 +515,11 @@ void SlideshowController::OnMediaLoaded(wxMediaEvent&)
         StartTimer(m_videoLengthSeconds * 1000);
 }
 
-void SlideshowController::OnMediaFinished(wxMediaEvent&)
+void SlideshowController::OnMediaFinished()
 {
     ConfigManager::Trace(wxString("OnMediaFinished state=") +
                          StateName(static_cast<int>(m_state)));
-    if (m_items.empty())
+    if (m_playlist.Empty())
         return;
 
     if (m_state != State::VideoPlaying)
@@ -533,12 +530,12 @@ void SlideshowController::OnMediaFinished(wxMediaEvent&)
         return;
     }
 
-    if (m_loopVideo && m_items[m_index].type == MediaType::Video && m_mediaCtrl)
+    if (m_loopVideo && m_playlist.Current().type == MediaType::Video && m_video)
     {
         try
         {
-            m_mediaCtrl->Seek(0);
-            m_mediaCtrl->Play();
+            m_video->Seek(0);
+            m_video->Play();
         }
         catch (...)
         {

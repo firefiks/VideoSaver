@@ -60,14 +60,14 @@ namespace
             if (MediaScanner::IsPhotoExtension(ext))
             {
                 MediaItem item;
-                item.path = path;
+                item.path = path.utf8_string();
                 item.type = MediaType::Photo;
                 out.push_back(item);
             }
             else if (includeVideos && MediaScanner::IsVideoExtension(ext))
             {
                 MediaItem item;
-                item.path = path;
+                item.path = path.utf8_string();
                 item.type = MediaType::Video;
                 out.push_back(item);
             }

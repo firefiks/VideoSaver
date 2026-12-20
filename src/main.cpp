@@ -31,6 +31,7 @@
 #ifdef __WXMSW__
     #include <windows.h>
     #include <wx/msw/winundef.h>
+    #include <wx/nativewin.h>
 #endif
 
 using namespace VideoSaver;
@@ -216,24 +217,33 @@ wxString BuildDiagnostics(const Config& cfg)
 
 #ifdef __WXMSW__
 
-// Best-effort preview window rendered into the HWND supplied by the Screen
-// Saver Settings dialog. Shows the photo slideshow only (videos are skipped).
-class PreviewFrame : public wxFrame
+// Best-effort preview embedded into the HWND supplied by the Screen Saver
+// Settings dialog. Instead of reparenting a top-level frame with SetParent,
+// the Settings HWND is wrapped as a wxNativeContainerWindow, a real child
+// HWND is created inside it, and that child is wrapped in a wxNativeWindow
+// which hosts the PhotoPanel. Shows photos only (videos are skipped).
+class PreviewWindow : public wxNativeWindow
 {
 public:
-    PreviewFrame(HWND parentHwnd, const Config& cfg)
-        : wxFrame(nullptr, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-                  wxBORDER_NONE | wxFRAME_NO_TASKBAR),
+    PreviewWindow()
+        : wxNativeWindow(),
           m_photoPanel(nullptr),
           m_timer(this)
     {
-        SetBackgroundColour(*wxBLACK);
+    }
 
-        RECT rc = {0, 0, 0, 0};
-        ::GetClientRect(parentHwnd, &rc);
-        const int w = (rc.right > rc.left) ? (rc.right - rc.left) : 320;
-        const int h = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 200;
-        SetSize(w, h);
+    ~PreviewWindow() override
+    {
+        if (m_controller)
+            m_controller->Stop();
+    }
+
+    bool Init(wxWindow* parent, wxNativeWindowHandle handle, const Config& cfg)
+    {
+        if (!Create(parent, wxID_ANY, handle))
+            return false;
+
+        SetBackgroundColour(*wxBLACK);
 
         m_photoPanel = new PhotoPanel(this);
         wxBoxSizer* sizer = new wxBoxSizer(wxVERTICAL);
@@ -244,7 +254,7 @@ public:
         m_controller->SetPhotoDelaySeconds(cfg.photoDelaySeconds);
         m_controller->SetTransitionType(cfg.transition);
 
-        Bind(wxEVT_TIMER, &PreviewFrame::OnTimer, this);
+        Bind(wxEVT_TIMER, &PreviewWindow::OnTimer, this);
 
         std::vector<MediaItem> items;
         MediaScanner::Scan(cfg.mediaFolders, false /* photos only */, items);
@@ -256,16 +266,13 @@ public:
         }
         m_controller->SetPlaylist(std::move(items));
 
-        // Reparent into the preview host window.
-        HWND hwnd = static_cast<HWND>(GetHWND());
-        ::SetParent(hwnd, parentHwnd);
-        LONG_PTR style = ::GetWindowLongPtr(hwnd, GWL_STYLE);
-        style = (style & ~WS_POPUP) | WS_CHILD | WS_VISIBLE;
-        ::SetWindowLongPtr(hwnd, GWL_STYLE, style);
-        ::MoveWindow(hwnd, 0, 0, w, h, TRUE);
         Layout();
+        ConfigManager::Trace(wxString::Format("PreviewWindow init client=%dx%d items=%lu",
+                                              GetClientSize().x, GetClientSize().y,
+                                              static_cast<unsigned long>(items.size())));
 
         m_controller->Start();
+        return true;
     }
 
 private:
@@ -418,20 +425,58 @@ bool VideoSaverApp::InitImpl()
     if (mode == Mode::Preview)
     {
         HWND parentHwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(previewHwnd));
-        if (previewHwnd != 0 && ::IsWindow(parentHwnd))
+        if (previewHwnd == 0 || !::IsWindow(parentHwnd))
+            return false;
+
+        try
         {
-            try
+            RECT rc = {0, 0, 0, 0};
+            ::GetClientRect(parentHwnd, &rc);
+            const int w = (rc.right > rc.left) ? (rc.right - rc.left) : 320;
+            const int h = (rc.bottom > rc.top) ? (rc.bottom - rc.top) : 200;
+
+            // Wrap the Settings-provided HWND instead of reparenting a top-level
+            // frame into it.
+            auto* container = new wxNativeContainerWindow();
+            if (!container->Create(parentHwnd))
             {
-                new PreviewFrame(parentHwnd, cfg);
-                return true; // run the preview event loop
-            }
-            catch (...)
-            {
-                ConfigManager::Trace("PreviewFrame creation exception");
+                ConfigManager::Trace("Preview: wxNativeContainerWindow::Create failed");
+                delete container;
                 return false;
             }
+
+            // Create a real child HWND inside the host and wrap it as a
+            // wxNativeWindow (wxNativeWindow requires a child whose parent is
+            // the wx parent's HWND).
+            HWND child = ::CreateWindowExW(
+                0, L"STATIC", L"",
+                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+                0, 0, w, h, parentHwnd, nullptr, nullptr, nullptr);
+            if (!child)
+            {
+                ConfigManager::Trace("Preview: CreateWindowEx failed");
+                delete container;
+                return false;
+            }
+
+            auto* preview = new PreviewWindow();
+            if (!preview->Init(container, child, cfg))
+            {
+                ConfigManager::Trace("Preview: PreviewWindow::Init failed");
+                delete preview;
+                ::DestroyWindow(child);
+                delete container;
+                return false;
+            }
+
+            ConfigManager::Trace(wxString::Format("Preview created w=%d h=%d", w, h));
+            return true; // run the preview event loop
         }
-        return false;
+        catch (...)
+        {
+            ConfigManager::Trace("Preview creation exception");
+            return false;
+        }
     }
 #else
     if (mode == Mode::Preview)

@@ -25,8 +25,9 @@ existing screensaver codebase, and the configuration dialog is hand-written
   - Video start position (beginning or random)
   - Transition style: `None`, `Fade`, `Slide`, or `Random`
 - **Proper screensaver behavior**: `/s` runs, `/c` configures, `/p <hwnd>`
-  previews (best-effort), and it exits immediately on any mouse movement,
-  click, or key press.
+  previews (best-effort), and it exits on mouse movement, click, or key press
+  (a short startup grace period ignores synthetic motion events so it doesn't
+  exit the instant it appears).
 - **First run**: if no config file exists or no configured folder is valid, the
   setup dialog opens automatically instead of failing.
 - **Static build**: standalone `.scr` with no runtime DLL dependencies.
@@ -185,8 +186,9 @@ VideoSaver/
 
 - **`wxMediaCtrl` fills the monitor by stretching**; true cover-crop is not
   cleanly supported by the control. Video is stretched to fit the display.
-- **`/p` preview** is implemented by reparenting a frame into the provided
-  HWND and is best-effort; it shows photos only.
+- **`/p` preview** embeds a real child window via `wxNativeContainerWindow` +
+  `wxNativeWindow` inside the HWND supplied by Screen Saver Settings. It is
+  still best-effort and shows photos only.
 - **Video playback** relies on the Windows DirectShow / Windows Media Player
   backends. Codec support therefore follows what those backends (and installed
   codecs) can decode.

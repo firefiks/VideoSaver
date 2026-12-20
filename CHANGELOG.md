@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Screensaver vanished ~2 ms after the first photo (looked like a crash).**
+  Showing/raising a fullscreen window under the cursor generates a synthetic
+  `wxEVT_MOTION`; the input handler exited on *any* motion event. Motion is now
+  ignored for a 1.5 s startup grace period, and afterwards must move more than
+  5 px from the baseline before exiting. Clicks/key presses still exit
+  immediately. The trace records exit reason, age and mouse delta.
+- **Preview rewritten without frame reparenting.** `/p` now wraps the
+  Settings-provided HWND with `wxNativeContainerWindow`, creates a real child
+  HWND inside it, and wraps that with `wxNativeWindow` hosting the
+  `PhotoPanel`, instead of `SetParent`-ing a top-level `wxFrame` with rewritten
+  `GWL_STYLE`. (Still best-effort, photos only.)
 - **Crash on the first transition (first photo loads, then app dies).** The
   previous crossfade built a per-frame alpha-channel `wxBitmap` and drew it
   with `wxGraphicsContext::DrawBitmap`; that path is unstable in the Windows

@@ -101,6 +101,9 @@ ScreensaverFrame::ScreensaverFrame(const wxRect& screenRect, const Config& confi
     if (mediaUsable)
         BindExitEvents(m_mediaCtrl, this);
 
+    m_clock.Start();
+    m_mouseBaseline = wxGetMousePosition();
+
     Show();
     Raise();
     SetFocus();
@@ -164,9 +167,39 @@ void ScreensaverFrame::CloseAll()
         wxTheApp->ExitMainLoop();
 }
 
-void ScreensaverFrame::OnMouse(wxMouseEvent&)
+void ScreensaverFrame::OnMouse(wxMouseEvent& event)
 {
-    ConfigManager::Trace("Exit on mouse");
+    // Showing/raising the window under the cursor produces synthetic motion
+    // events; ignore those during the startup grace period, and afterwards
+    // require a real movement (more than a few pixels) to exit.
+    const long kGraceMs = 1500;
+    const int  kMoveThresholdPx = 5;
+
+    if (event.GetEventType() == wxEVT_MOTION)
+    {
+        const wxPoint now = wxGetMousePosition();
+        const long age = m_clock.Time();
+
+        if (age < kGraceMs)
+        {
+            m_mouseBaseline = now;
+            return;
+        }
+
+        const int dx = now.x - m_mouseBaseline.x;
+        const int dy = now.y - m_mouseBaseline.y;
+        if (dx * dx + dy * dy < kMoveThresholdPx * kMoveThresholdPx)
+            return;
+
+        ConfigManager::Trace(wxString::Format("Exit on mouse move age=%ld dx=%d dy=%d",
+                                              age, dx, dy));
+        CloseAll();
+        return;
+    }
+
+    ConfigManager::Trace(wxString::Format("Exit on mouse event type=%d age=%ld",
+                                          static_cast<int>(event.GetEventType()),
+                                          m_clock.Time()));
     CloseAll();
 }
 

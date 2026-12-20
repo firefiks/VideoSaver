@@ -4,6 +4,7 @@
 #include <wx/event.h>
 #include <wx/frame.h>
 #include <wx/gdicmn.h>
+#include <wx/stopwatch.h>
 #include <wx/timer.h>
 
 #include <memory>
@@ -45,6 +46,12 @@ private:
     wxMediaCtrl* m_mediaCtrl;
     wxTimer      m_timer;       // must outlive m_controller and be a window-owned timer
     std::unique_ptr<SlideshowController> m_controller;
+
+    // Mouse-exit filtering: showing a window under the cursor can generate a
+    // synthetic motion event, so motion is ignored for a short grace period
+    // and must move more than a few pixels from the baseline afterwards.
+    wxStopWatch  m_clock;
+    wxPoint      m_mouseBaseline;
 
     wxDECLARE_NO_COPY_CLASS(ScreensaverFrame);
 };
